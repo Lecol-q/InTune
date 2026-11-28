@@ -5,6 +5,7 @@ import Combine
 final class MusicProfileModel: ObservableObject {
     static let shared = MusicProfileModel()
     private let spotify = SpotifyMusicService()
+    private var musicOwnerID: String?
     private var genreTask: Task<Void, Never>?
     private var genreGeneration = UUID()
     private var corrections: [String: ArtistGenreCorrection] = [:]
@@ -21,8 +22,16 @@ final class MusicProfileModel: ObservableObject {
         // Retire the old test profile's saved conversation without affecting current chats.
         try? MusicVault.delete("marc-test-match")
         corrections = (try? MusicVault.read("genre-corrections", as: [String: ArtistGenreCorrection].self)) ?? [:]
-        connected = spotify.isConnected
+        let uid = CommunityStore.shared.uid
+        musicOwnerID = try? MusicVault.read("music-owner", as: String.self)
+        // Bind an existing import only to the account already signed in at launch.
+        if musicOwnerID == nil, let uid, spotify.isConnected {
+            do { try MusicVault.write(uid, key: "music-owner"); musicOwnerID = uid }
+            catch { self.error = error.localizedDescription }
+        }
+        connected = uid != nil && uid == musicOwnerID && spotify.isConnected
         DemoSession.shared.setSpotifyConnected(connected)
+        guard connected else { return }
         do {
             if let saved = try MusicVault.read("taste", as: MusicTaste.self) {
                 let enriched = MusicTasteBuilder.build(artists: ArtistGenreCorrection.apply(corrections, to: ArtistGenreService.shared.cachedEnrichment(saved.topArtists)), tracks: saved.topTracks,
@@ -34,30 +43,46 @@ final class MusicProfileModel: ObservableObject {
     }
 
     func sync() async {
-        guard !busy else { return }
+        guard !busy, let uid = CommunityStore.shared.uid else { return }
         pauseGenreLookup()
         busy = true
         error = nil
         defer {
             busy = false
-            connected = spotify.isConnected
+            connected = spotify.isConnected && musicOwnerID == CommunityStore.shared.uid && CommunityStore.shared.uid != nil
             DemoSession.shared.setSpotifyConnected(connected)
             findMissingGenres()
         }
         do {
-            if !spotify.isConnected {
+            if !spotify.isConnected || musicOwnerID != uid {
                 try await spotify.connect()
+                guard CommunityStore.shared.uid == uid else { return }
+                try MusicVault.write(uid, key: "music-owner")
+                musicOwnerID = uid
                 connected = true
                 DemoSession.shared.setSpotifyConnected(true)
                 taste = nil
                 corrections = [:]
             }
             let raw = try await spotify.importTaste(previousShowcase: taste?.showcaseTrackID)
+            guard CommunityStore.shared.uid == uid else { return }
             let imported = MusicTasteBuilder.build(artists: ArtistGenreCorrection.apply(corrections, to: raw.topArtists),
                 tracks: raw.topTracks, previousShowcase: raw.showcaseTrackID, now: raw.updatedAt)
             try MusicVault.write(imported, key: "taste")
             taste = imported
         } catch { self.error = error.localizedDescription }
+    }
+
+    func accountChanged(to uid: String?) {
+        pauseGenreLookup()
+        taste = nil
+        corrections = [:]
+        connected = uid != nil && uid == musicOwnerID && spotify.isConnected
+        DemoSession.shared.setSpotifyConnected(connected)
+        if connected {
+            corrections = (try? MusicVault.read("genre-corrections", as: [String: ArtistGenreCorrection].self)) ?? [:]
+            taste = try? MusicVault.read("taste", as: MusicTaste.self)
+        }
     }
 
     func pauseGenreLookup() {

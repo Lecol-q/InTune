@@ -13,6 +13,18 @@ enum MusicVault {
         let people = LocalTestProfile.women
         precondition(people.count == 3 && Set(people.map(\.id)).count == 3)
         precondition(people.allSatisfy { $0.age >= 18 })
+        for person in people {
+            let shared = person.musicProfile
+            precondition(shared.artists.count == 5 && !shared.genres.isEmpty && !shared.showcase.isEmpty)
+            precondition(MusicCompatibility.compare(shared, shared).score == 100,
+                "Every sample profile must supply all three scoring signals")
+        }
+        let listener = CommunityProfile(id: "listener", name: "Listener", age: 22, bio: "",
+            artists: ["Freddie Gibbs", "Madlib", "MF DOOM"], genres: ["jazz rap", "boom bap"],
+            showcase: "Crime Pays — Freddie Gibbs & Madlib", active: true)
+        let scores = people.map { MusicCompatibility.compare(listener, $0.musicProfile).score! }
+        precondition(scores[2] > scores[0] && scores[2] > scores[1],
+            "Scores must reflect the viewer's music instead of canned test percentages")
         precondition(!tests.like(people[0], signedIn: false))
         precondition(!tests.send("hello", to: people[0], signedIn: true))
         tests.pass(people[1], signedIn: true)

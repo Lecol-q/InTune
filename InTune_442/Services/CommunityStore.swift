@@ -12,12 +12,17 @@ final class CommunityStore: ObservableObject {
     @Published private(set) var busy = false
     @Published var error: String?
     @Published private(set) var notices: String?
+    // Store the exact pass revision so a later swipe is respected even after a failed local save.
+    private var restoredPasses: [String: String] = [:]
     private let client: FirebaseCommunityClient
     var configured: Bool { client.config.configured }
     init(client: FirebaseCommunityClient? = nil) {
         let resolved = client ?? FirebaseCommunityClient()
         self.client = resolved
         uid = resolved.uid
+        if let uid {
+            restoredPasses = (try? MusicVault.read("restored-passes-" + resolved.config.projectID + "-" + uid, as: [String: String].self)) ?? [:]
+        }
         DemoSession.shared.setCommunityConnected(uid != nil)
     }
 
@@ -28,6 +33,9 @@ final class CommunityStore: ObservableObject {
         do {
             try await client.signIn(email: email, password: password, create: create)
             uid = client.uid
+            if let uid {
+                restoredPasses = (try? MusicVault.read("restored-passes-" + client.config.projectID + "-" + uid, as: [String: String].self)) ?? [:]
+            }
             DemoSession.shared.setCommunityConnected(uid != nil)
             profile = nil; candidates = []; matches = []; people = [:]
             try await load()
@@ -39,6 +47,7 @@ final class CommunityStore: ObservableObject {
             try LocalTestProfiles.shared.clear()
             try client.signOut()
             uid = nil
+            restoredPasses = [:]
             DemoSession.shared.setCommunityConnected(false)
             profile = nil; candidates = []; matches = []; people = [:]
             error = nil; notices = nil
@@ -56,8 +65,13 @@ final class CommunityStore: ObservableObject {
         let documents = try await client.query(collection: "profiles", field: "active", operation: "EQUAL", value: .bool(true))
         let loaded = documents.compactMap(CommunityProfile.init(document:))
         let swipes = try await client.list("swipes/" + uid + "/outgoing")
-        let reviewed = Set(swipes.map(\.id))
-        candidates = loaded.filter { $0.id != uid && !reviewed.contains($0.id) }
+        let reviewed = Set(swipes.filter { swipe in
+            guard swipe.fields["decision"]?.stringValue == "pass",
+                  let revision = swipe.fields["createdAt"]?.timestampValue else { return true }
+            return restoredPasses[swipe.id] != revision
+        }.map(\.id))
+        let unseen = loaded.filter { $0.id != uid && $0.active && !reviewed.contains($0.id) }
+        candidates = MusicCompatibility.rankedCandidates(unseen, for: profile)
         people = Dictionary(uniqueKeysWithValues: loaded.map { ($0.id, $0) })
         matches = try await fetchMatches(uid: uid)
         // Recover a mutual like if either client lost its response before creating a match.
@@ -81,6 +95,57 @@ final class CommunityStore: ObservableObject {
             }
         }
     }
+    func compatibility(with person: CommunityProfile) -> MusicCompatibility.Result? {
+        guard let uid, let profile, profile.id == uid, profile.active, person.id != uid else { return nil }
+        return MusicCompatibility.compare(profile, person)
+    }
+
+    func restorePassedProfiles() async {
+        guard let uid, !busy else { return }
+        busy = true; error = nil
+        defer { busy = false }
+        do {
+            let swipes = try await client.list("swipes/" + uid + "/outgoing")
+            var restored = restoredPasses
+            var count = 0
+            for swipe in swipes where swipe.fields["decision"]?.stringValue == "pass" {
+                if let revision = swipe.fields["createdAt"]?.timestampValue {
+                    restored[swipe.id] = revision
+                    count += 1
+                }
+            }
+            try MusicVault.write(restored, key: "restored-passes-" + client.config.projectID + "-" + uid)
+            restoredPasses = restored
+            try await load()
+            notices = count == 0 ? "You haven’t skipped anyone yet." : "Skipped profiles are back."
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func updateSharedMusic(_ taste: MusicTaste, expectedUID: String) async {
+        // Serialize with profile edits and swipes, retaining the latest name, bio and visibility.
+        while busy {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            guard uid == expectedUID else { return }
+        }
+        guard !Task.isCancelled, uid == expectedUID, let current = profile,
+              current.id == expectedUID, current.active else { return }
+        var updated = current
+        updated.artists = Array(taste.topArtists.prefix(10)).map(\.name)
+        updated.genres = Array(taste.genres.prefix(12)).map(\.name)
+        updated.showcase = taste.showcaseTrack.map { $0.name + " — " + $0.artists.map(\.name).joined(separator: ", ") } ?? ""
+        guard updated != current else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            try await client.put("profiles/" + expectedUID, fields: updated.fields)
+            guard uid == expectedUID else { return }
+            profile = updated
+            candidates = MusicCompatibility.rankedCandidates(candidates, for: updated)
+        } catch {
+            if !Task.isCancelled { self.error = "Couldn’t sync your music. Refresh Discover to try again." }
+        }
+    }
+
     private func fetchMatches(uid: String) async throws -> [CommunityMatch] {
         try await client.query(collection: "matches", field: "members", operation: "ARRAY_CONTAINS", value: .string(uid))
             .compactMap { document in
@@ -100,14 +165,14 @@ final class CommunityStore: ObservableObject {
         busy = true; error = nil; notices = nil
         defer { busy = false }
         let next = CommunityProfile(id: uid, name: cleaned, age: age, bio: bio,
-            artists: taste?.topArtists.prefix(10).map(\.name) ?? [],
-            genres: taste?.genres.prefix(12).map(\.name) ?? [],
-            showcase: taste?.showcaseTrack.map { $0.name + " — " + $0.artists.map(\.name).joined(separator: ", ") } ?? "",
+            artists: taste?.topArtists.prefix(10).map(\.name) ?? profile?.artists ?? [],
+            genres: taste?.genres.prefix(12).map(\.name) ?? profile?.genres ?? [],
+            showcase: taste?.showcaseTrack.map { $0.name + " — " + $0.artists.map(\.name).joined(separator: ", ") } ?? (taste == nil ? profile?.showcase ?? "" : ""),
             active: true)
         do {
             try await client.put("profiles/" + uid, fields: next.fields)
             profile = next
-            notices = "Your profile is shared with signed-in InTune users on this Firebase project."
+            notices = "Profile saved. You’re visible in Discover."
             try await load()
         } catch { self.error = error.localizedDescription }
     }
@@ -119,7 +184,7 @@ final class CommunityStore: ObservableObject {
         do {
             try await client.put("profiles/" + uid, fields: next.fields)
             profile = next
-            notices = "Your profile is hidden from discovery. Existing matches can still chat."
+            notices = "Profile hidden. You can still chat with your matches."
         } catch { self.error = error.localizedDescription }
     }
 

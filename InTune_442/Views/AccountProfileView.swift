@@ -24,30 +24,51 @@ struct LocalProfile: Codable, Identifiable {
         guard let birthday, birthday <= Self.adultCutoff else {
             return "You must be 18 or older to create a profile."
         }
-        if email.range(of: #"^[^\s@]+@[^\s@]+\.[^\s@]+$"#, options: .regularExpression) == nil {
-            return "Enter a valid email address."
-        }
         if bio.isEmpty { return "Write a short bio." }
         if UIImage(data: photo) == nil { return "Choose a profile photo." }
         return nil
     }
 
-    private static var file: URL {
-        URL.applicationSupportDirectory.appending(path: "account-profile.json")
+    private static func file(for userID: String) -> URL {
+        let filename = Data(userID.utf8).base64EncodedString()
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "=", with: "")
+        return URL.applicationSupportDirectory.appending(path: "profiles", directoryHint: .isDirectory)
+            .appending(path: filename + ".json")
     }
 
-    static func load() -> Self? {
+    static func load(for userID: String, migratingLegacy: Bool = false) -> Self? {
+        guard !userID.isEmpty else { return nil }
+        let destination = file(for: userID)
+        if let profile = read(destination) { return profile }
+        // Only the account already signed in at upgrade may claim the old device profile.
+        guard migratingLegacy, !FileManager.default.fileExists(atPath: destination.path),
+              let legacy = read(URL.applicationSupportDirectory.appending(path: "account-profile.json")) else { return nil }
+        let defaults = UserDefaults.standard
+        let ownerKey = "intune.legacyProfileOwner"
+        if let owner = defaults.string(forKey: ownerKey), owner != userID { return nil }
+        defaults.set(userID, forKey: ownerKey)
+        do {
+            try legacy.persist(for: userID)
+            return legacy
+        } catch { return nil }
+    }
+
+    private static func read(_ file: URL) -> Self? {
         guard let data = try? Data(contentsOf: file),
               let profile = try? JSONDecoder().decode(Self.self, from: data),
               profile.validationError == nil else { return nil }
         return profile
     }
 
-    func persist() throws {
-        let file = Self.file
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(self).write(to: file, options: [.atomic, .completeFileProtection])
+    func persist(for userID: String) throws {
+        guard !userID.isEmpty else { throw CocoaError(.fileWriteInvalidFileName) }
+        let destination = Self.file(for: userID)
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(self).write(to: destination, options: [.atomic, .completeFileProtection])
     }
+
 }
 
 extension EnvironmentValues {
@@ -88,9 +109,7 @@ struct AccountProfileView: View {
                             .foregroundStyle(.secondary)
                     }
                     detailsCard("Account details") {
-                        LabeledContent("Email", value: profile.email)
                         if let birthday = profile.birthday {
-                            Divider()
                             LabeledContent("Date of birth", value: birthday.formatted(date: .long, time: .omitted))
                         }
                     }
@@ -156,7 +175,6 @@ struct ProfileForm: View {
     @State private var name: String
     @State private var birthday: Date
     @State private var confirmedDetails: Bool
-    @State private var email: String
     @State private var bio: String
     @State private var photo: Data?
     @State private var selection: PhotosPickerItem?
@@ -169,7 +187,6 @@ struct ProfileForm: View {
         _name = State(initialValue: profile?.name ?? "")
         _birthday = State(initialValue: profile?.birthday ?? LocalProfile.adultCutoff)
         _confirmedDetails = State(initialValue: false)
-        _email = State(initialValue: profile?.email ?? "")
         _bio = State(initialValue: profile?.bio ?? "")
         _photo = State(initialValue: profile?.photo)
     }
@@ -200,12 +217,6 @@ struct ProfileForm: View {
                         .textContentType(.name)
                     Divider()
                     DatePicker("Date of birth", selection: $birthday, in: ...Date.now, displayedComponents: .date)
-                    Divider()
-                    TextField("Email", text: $email)
-                        .textContentType(.emailAddress)
-                        .keyboardType(.emailAddress)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
                 }
                 card("About you") {
                     TextField("Write a short bio", text: $bio, axis: .vertical)
@@ -255,7 +266,6 @@ struct ProfileForm: View {
         .toolbarVisibility(profile == nil ? .hidden : .visible, for: .navigationBar)
         .onChange(of: name) { confirmedDetails = false }
         .onChange(of: birthday) { confirmedDetails = false }
-        .onChange(of: email) { confirmedDetails = false }
         .onChange(of: bio) { confirmedDetails = false }
         .onChange(of: photo) { confirmedDetails = false }
         .task(id: selection) {
@@ -309,7 +319,7 @@ struct ProfileForm: View {
             id: profile?.id ?? UUID(),
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
             birthDate: LocalProfile.calendar.dateComponents([.year, .month, .day], from: birthday),
-            email: email.trimmingCharacters(in: .whitespacesAndNewlines),
+            email: profile?.email ?? "",
             bio: bio.trimmingCharacters(in: .whitespacesAndNewlines),
             photo: photo ?? Data()
         )

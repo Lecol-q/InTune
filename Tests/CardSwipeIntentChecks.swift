@@ -2,6 +2,11 @@ import Foundation
 
 @main struct CardSwipeIntentChecks {
     static func main() {
+        precondition(!CardSwipeIntent.isHorizontal(x: 10, y: 300), "Vertical pans must be rejected before they can block scrolling")
+        precondition(!CardSwipeIntent.isHorizontal(x: 100, y: 100), "Ambiguous diagonal pans should remain available to the scroll view")
+        precondition(!CardSwipeIntent.isHorizontal(x: 0, y: 0))
+        precondition(CardSwipeIntent.isHorizontal(x: 300, y: 10))
+        precondition(CardSwipeIntent.isHorizontal(x: -300, y: 10))
         var vertical = CardSwipeIntent()
         vertical.update(x: 4, y: 24)
         precondition(vertical.axis == .vertical)

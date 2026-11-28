@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct CommunityAccountView: View {
+    @Environment(\.localProfile) private var localProfile
     @ObservedObject private var community = CommunityStore.shared
     @ObservedObject private var music = MusicProfileModel.shared
     @State private var email = ""
@@ -13,14 +14,13 @@ struct CommunityAccountView: View {
     var body: some View {
         Form {
             if !community.configured {
-                Section("Team setup required") {
-                    Text("Everyone needs the same Firebase project. Add its project ID and Web API key to CommunityConfig.json, enable Email/Password authentication, and deploy the supplied Firestore rules.")
-                    Text("Shared profiles are unavailable until that setup is complete.").foregroundStyle(.secondary)
+                Section("Account unavailable") {
+                    Text("We couldn’t connect your account. Please try again later.")
                 }
             } else if community.uid == nil {
-                Section("Your InTune account") {
-                    Text("Spotify supplies your music. A separate InTune account lets you share a profile and find your teammates across devices.")
-                    Toggle("Create a new account", isOn: $creating)
+                Section("Welcome to InTune") {
+                    Text("Sign in to meet people who share your taste.")
+                    Toggle("New to InTune?", isOn: $creating)
                     TextField("Email", text: $email).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
                     SecureField("Password", text: $password).textContentType(creating ? .newPassword : .password)
                     Button(creating ? "Create account" : "Sign in") {
@@ -32,51 +32,58 @@ struct CommunityAccountView: View {
                     }.disabled(community.busy || email.isEmpty || password.isEmpty)
                 }
             } else {
-                Section("Your shared profile") {
+                Section("Your profile") {
                     TextField("Name", text: $name).textContentType(.givenName)
                     Stepper("Age: \(age)", value: $age, in: 18...120)
-                    TextField("Biography", text: $bio, axis: .vertical).lineLimit(3...5)
-                    Text("Sharing publishes your name, age, bio, top artists, genre tags, and showcase song to signed-in users in this InTune project. Photos, email, and Spotify tokens are not included.")
+                    TextField("A little about you", text: $bio, axis: .vertical).lineLimit(3...5)
+                    Text("Your name, age, bio, and music appear in Discover. Your email stays private.")
                         .font(.footnote).foregroundStyle(.secondary)
                     if music.taste == nil {
-                        Text("Connect Spotify in My music to include your listening tastes. You can share a basic profile now.")
+                        Text("Connect Spotify in My music to add your favorites.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
-                    Button(community.profile?.active == true ? "Update shared profile" : "Share my profile") {
+                    Button(community.profile?.active == true ? "Save changes" : "Start discovering") {
                         Task { await community.publish(name: name, age: age, bio: bio, taste: music.taste) }
                     }.disabled(community.busy || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     if community.profile?.active == true {
-                        Button("Hide my profile", role: .destructive) { Task { await community.hideProfile() } }.disabled(community.busy)
+                        Button("Hide profile", role: .destructive) { Task { await community.hideProfile() } }.disabled(community.busy)
                     }
                 }
                 Section {
-                    Button("Sign out of InTune", role: .destructive) { community.signOut() }.disabled(community.busy)
-                    Text("Hiding your profile removes it from discovery. Signing out alone keeps an already shared profile visible.")
+                    Button("Sign out", role: .destructive) { community.signOut() }.disabled(community.busy)
+                    Text("Your profile stays visible when you sign out. Hide it to take a break.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            if community.busy { ProgressView("Updating shared profiles…") }
+            if community.busy { ProgressView("Just a moment…") }
             if let error = community.error { Section { Text(error).foregroundStyle(.red) } }
             if let notice = community.notices { Section { Text(notice) } }
         }
-        .navigationTitle("InTune account")
+        .navigationTitle(community.uid == nil ? "InTune account" : "Edit profile")
         .task { await community.refresh(); fillProfile() }
     }
     private func fillProfile() {
-        if let p = community.profile { name = p.name; age = p.age; bio = p.bio }
+        if let p = community.profile {
+            name = p.name; age = p.age; bio = p.bio
+        } else if let localProfile {
+            name = localProfile.name
+            bio = localProfile.bio
+            if let birthday = localProfile.birthday {
+                age = min(120, max(18, LocalProfile.calendar.dateComponents([.year], from: birthday, to: .now).year ?? 21))
+            }
+        }
     }
 }
 
 struct CommunityDiscoveryView: View {
     @ObservedObject private var community = CommunityStore.shared
-    let onRestartDemoCards: () -> Void
+    @ObservedObject private var music = MusicProfileModel.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("People on InTune").font(.title3.bold())
                 Spacer()
-                Button("Restart demo cards", action: onRestartDemoCards).font(.caption2).lineLimit(1)
             }
             if !community.configured || community.uid == nil {
                 VStack(alignment: .leading, spacing: 12) {
@@ -110,6 +117,9 @@ struct CommunityDiscoveryView: View {
                         Image(systemName: "headphones").foregroundStyle(InTuneBrand.pink)
                     }
                     Text(person.bio).font(.subheadline).lineLimit(3)
+                    if let compatibility = community.compatibility(with: person) {
+                        CompatibilitySummaryView(result: compatibility)
+                    }
                     if let song = ShowcaseSong.shared(person.showcase) {
                         ShowcaseSongCard(song: song, compact: true)
                     } else if !person.showcase.isEmpty {
@@ -154,13 +164,21 @@ struct CommunityDiscoveryView: View {
                     .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .center)
                 if community.busy { ProgressView().frame(maxWidth: .infinity) }
             } else {
-                Text("No new profiles yet. Ask your teammates to sign in and share their profiles on this same InTune project.")
+                Text("No new profiles yet. New profiles will appear when others sign in and share their profiles.")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             if let error = community.error { Text(error).font(.footnote).foregroundStyle(.red) }
             if let notice = community.notices { Text(notice).font(.footnote).foregroundStyle(InTuneBrand.pink) }
             if community.uid != nil {
-                Button("Refresh people and matches") { Task { await community.refresh() } }
+                Button("Refresh people and matches") {
+                    Task {
+                        await community.refresh()
+                        if let uid = community.uid, music.connected, let taste = music.taste {
+                            await community.updateSharedMusic(taste, expectedUID: uid)
+                        }
+                    }
+                }.disabled(community.busy).font(.caption)
+                Button("Show skipped profiles") { Task { await community.restorePassedProfiles() } }
                     .disabled(community.busy).font(.caption)
             }
         }
