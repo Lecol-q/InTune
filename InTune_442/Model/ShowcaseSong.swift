@@ -5,6 +5,7 @@ struct ShowcaseSong: Identifiable, Equatable {
     let artist: String
     var appleTrackID: Int? = nil
     var spotifyURL: String? = nil
+    var artworkURL: URL? = nil
     var id: String { "\(title)|\(artist)|\(appleTrackID ?? 0)" }
 
     var directSpotifyURL: URL? {
@@ -21,8 +22,13 @@ struct ShowcaseSong: Identifiable, Equatable {
     }
 
     static func selected(_ track: SpotifyTrack) -> Self {
-        Self(title: track.name, artist: track.artists.map(\.name).joined(separator: ", "),
-             spotifyURL: track.external_urls?["spotify"])
+        let artwork = track.album.images.compactMap { image -> URL? in
+            guard let url = URL(string: image.url), url.scheme == "https",
+                  url.host == "i.scdn.co" || url.host?.hasSuffix(".scdn.co") == true else { return nil }
+            return url
+        }.first
+        return Self(title: track.name, artist: track.artists.map(\.name).joined(separator: ", "),
+                    spotifyURL: track.external_urls?["spotify"], artworkURL: artwork)
     }
     static func shared(_ display: String) -> Self? {
         let parts = display.components(separatedBy: " — ")

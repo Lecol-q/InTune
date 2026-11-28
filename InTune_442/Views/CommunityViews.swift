@@ -69,49 +69,102 @@ struct CommunityAccountView: View {
 
 struct CommunityDiscoveryView: View {
     @ObservedObject private var community = CommunityStore.shared
+    let onRestartDemoCards: () -> Void
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("People on InTune").font(.title2.bold())
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("People on InTune").font(.title3.bold())
+                Spacer()
+                Button("Restart demo cards", action: onRestartDemoCards).font(.caption2).lineLimit(1)
+            }
             if !community.configured || community.uid == nil {
-                Text("Set up your InTune account and share your profile to discover your teammates.").foregroundStyle(.secondary)
-                NavigationLink("Open InTune account") { CommunityAccountView() }.buttonStyle(.borderedProminent)
-            } else if community.profile?.active != true {
-                Text("Share your profile to start discovering people.")
-                NavigationLink("Share my profile") { CommunityAccountView() }.buttonStyle(.borderedProminent)
-            } else if let person = community.candidates.first {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("\(person.name), \(person.age)").font(.largeTitle.bold())
-                    Text(person.bio)
-                    GenreTags(genres: person.genres)
-                    if let selectedSong = ShowcaseSong.shared(person.showcase) {
-                        ShowcaseSongCard(song: selectedSong)
-                    } else if !person.showcase.isEmpty {
-                        Label(person.showcase, systemImage: "music.note").font(.headline)
-                    }
-                    if !person.artists.isEmpty { Text(person.artists.joined(separator: ", ")).foregroundStyle(.secondary) }
-                    Text("Photos remain hidden. Chat opens after a mutual like.").font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Set up your InTune account and share your profile to discover your teammates.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    NavigationLink("Open InTune account") { CommunityAccountView() }
+                        .buttonStyle(.borderedProminent).tint(InTuneBrand.pink)
                 }
-                .padding(22).frame(maxWidth: .infinity, alignment: .leading)
-                .background(.background, in: RoundedRectangle(cornerRadius: 24))
-                .overlay(RoundedRectangle(cornerRadius: 24).stroke(InTuneBrand.pink.opacity(0.25)))
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.background, in: RoundedRectangle(cornerRadius: 22))
+            } else if community.profile?.active != true {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Share your profile to start discovering people.").font(.subheadline)
+                    NavigationLink("Share my profile") { CommunityAccountView() }
+                        .buttonStyle(.borderedProminent).tint(InTuneBrand.pink)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.background, in: RoundedRectangle(cornerRadius: 22))
+            } else if let person = community.candidates.first {
+                VStack(alignment: .leading, spacing: 9) {
+                    if let showcaseSong = ShowcaseSong.shared(person.showcase) {
+                        SongAlbumArtwork(song: showcaseSong)
+                    } else {
+                        MusicArtwork(title: "InTune Sessions")
+                    }
+                    HStack(spacing: 8) {
+                        Text("\(person.name), \(person.age)").font(.title2.bold()).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Image(systemName: "headphones").foregroundStyle(InTuneBrand.pink)
+                    }
+                    Text(person.bio).font(.subheadline).lineLimit(3)
+                    if let song = ShowcaseSong.shared(person.showcase) {
+                        ShowcaseSongCard(song: song, compact: true)
+                    } else if !person.showcase.isEmpty {
+                        Label(person.showcase, systemImage: "music.note").font(.subheadline).lineLimit(1)
+                    }
+                    if !person.genres.isEmpty {
+                        GenreTags(genres: Array(person.genres.prefix(4)), compact: true)
+                        if person.genres.count > 4 {
+                            Text("+\(person.genres.count - 4) more genres")
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                    if !person.artists.isEmpty {
+                        Text(person.artists.joined(separator: ", "))
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Text("Photos stay hidden before a mutual match.")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.background, in: RoundedRectangle(cornerRadius: 22))
+                .overlay(RoundedRectangle(cornerRadius: 22).stroke(InTuneBrand.pink.opacity(0.2)))
+                .shadow(color: InTuneBrand.pink.opacity(0.1), radius: 12, y: 5)
+                .id(person.id)
                 .horizontalCardSwipe(enabled: !community.busy) { liked in
                     Task { await community.swipe(person, like: liked) }
                 }
-                HStack {
-                    Button("Pass") { Task { await community.swipe(person, like: false) } }.buttonStyle(.bordered)
-                    Spacer()
-                    Button("Like") { Task { await community.swipe(person, like: true) } }.buttonStyle(.borderedProminent)
-                }.disabled(community.busy)
+                HStack(spacing: 14) {
+                    Button { Task { await community.swipe(person, like: false) } } label: {
+                        Label("Skip", systemImage: "xmark").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered).tint(.secondary)
+                    Button { Task { await community.swipe(person, like: true) } } label: {
+                        Label("Like", systemImage: "heart.fill").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent).tint(InTuneBrand.pink)
+                }
+                .controlSize(.regular)
+                .padding(.horizontal, 20)
+                Text("Swipe left to skip, right to like.")
+                    .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .center)
+                if community.busy { ProgressView().frame(maxWidth: .infinity) }
             } else {
-                Text("No new profiles yet. Ask your teammates to sign in and share their profiles on this same Firebase project.")
-                    .foregroundStyle(.secondary)
+                Text("No new profiles yet. Ask your teammates to sign in and share their profiles on this same InTune project.")
+                    .font(.subheadline).foregroundStyle(.secondary)
             }
             if let error = community.error { Text(error).font(.footnote).foregroundStyle(.red) }
             if let notice = community.notices { Text(notice).font(.footnote).foregroundStyle(InTuneBrand.pink) }
             if community.uid != nil {
-                Button("Refresh people and matches") { Task { await community.refresh() } }.disabled(community.busy)
+                Button("Refresh people and matches") { Task { await community.refresh() } }
+                    .disabled(community.busy).font(.caption)
             }
-        }.task { await community.refresh() }
+        }
+        .task { await community.refresh() }
     }
 }
 

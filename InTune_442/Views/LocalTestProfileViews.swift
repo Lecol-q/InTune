@@ -24,6 +24,7 @@ struct LocalTestProfileDiscoveryView: View {
                     .padding(22).frame(maxWidth: .infinity, alignment: .leading)
                     .background(.background, in: RoundedRectangle(cornerRadius: 28))
                     .overlay(RoundedRectangle(cornerRadius: 28).stroke(InTuneBrand.pink.opacity(0.25)))
+                    .id(person.id)
                     .horizontalCardSwipe(enabled: signedIn) { liked in
                         if liked { like(person) }
                         else { tests.pass(person, signedIn: signedIn) }
