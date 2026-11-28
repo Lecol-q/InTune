@@ -117,6 +117,7 @@ final class FirebaseCommunityClient {
         if createOnly { write["currentDocument"] = ["exists": false] }
         _ = try await firestore(url: rootURL + ":commit", method: "POST", object: ["writes": [write]])
     }
+
     private func firestore(url: String, method: String, object: [String: Any]? = nil, allowMissing: Bool = false) async throws -> Data {
         let authorization = try await token()
         return try await request(url: URL(string: url)!, method: method, object: object,

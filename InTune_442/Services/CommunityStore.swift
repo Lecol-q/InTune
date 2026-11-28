@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import UIKit
 
 @MainActor
 final class CommunityStore: ObservableObject {
@@ -9,11 +10,16 @@ final class CommunityStore: ObservableObject {
     @Published private(set) var candidates: [CommunityProfile] = []
     @Published private(set) var matches: [CommunityMatch] = []
     @Published private(set) var people: [String: CommunityProfile] = [:]
+    @Published private(set) var profilePhotos: [String: Data] = [:]
     @Published private(set) var busy = false
     @Published var error: String?
     @Published private(set) var notices: String?
+    @Published var matchCelebration: MatchCelebration?
     // Store the exact pass revision so a later swipe is respected even after a failed local save.
     private var restoredPasses: [String: String] = [:]
+    private var hasLoadedMatches = false
+    private var ownPhoto: Data?
+    private var syncedPhotos: [String: Data] = [:]
     private let client: FirebaseCommunityClient
     var configured: Bool { client.config.configured }
     init(client: FirebaseCommunityClient? = nil) {
@@ -37,7 +43,9 @@ final class CommunityStore: ObservableObject {
                 restoredPasses = (try? MusicVault.read("restored-passes-" + client.config.projectID + "-" + uid, as: [String: String].self)) ?? [:]
             }
             DemoSession.shared.setCommunityConnected(uid != nil)
-            profile = nil; candidates = []; matches = []; people = [:]
+            profile = nil; candidates = []; matches = []; people = [:]; profilePhotos = [:]
+            ownPhoto = nil; syncedPhotos = [:]; matchCelebration = nil
+            hasLoadedMatches = false
             try await load()
         } catch { self.error = error.localizedDescription }
     }
@@ -49,7 +57,9 @@ final class CommunityStore: ObservableObject {
             uid = nil
             restoredPasses = [:]
             DemoSession.shared.setCommunityConnected(false)
-            profile = nil; candidates = []; matches = []; people = [:]
+            profile = nil; candidates = []; matches = []; people = [:]; profilePhotos = [:]
+            ownPhoto = nil; syncedPhotos = [:]; matchCelebration = nil
+            hasLoadedMatches = false
             error = nil; notices = nil
         } catch { self.error = error.localizedDescription }
     }
@@ -61,6 +71,7 @@ final class CommunityStore: ObservableObject {
     }
     private func load() async throws {
         guard let uid else { return }
+        let priorMatchIDs = Set(matches.map(\.id))
         profile = try await client.get("profiles/" + uid).flatMap(CommunityProfile.init(document:))
         let documents = try await client.query(collection: "profiles", field: "active", operation: "EQUAL", value: .bool(true))
         let loaded = documents.compactMap(CommunityProfile.init(document:))
@@ -94,10 +105,69 @@ final class CommunityStore: ObservableObject {
                 people[other] = person
             }
         }
+        if hasLoadedMatches, matchCelebration == nil,
+           let newlyMatched = matches.first(where: { !priorMatchIDs.contains($0.id) }),
+           let otherID = newlyMatched.otherID(than: uid) {
+            matchCelebration = MatchCelebration(name: people[otherID]?.name ?? "your new match")
+        }
+        hasLoadedMatches = true
+        if let ownPhoto {
+            for match in matches { await syncPhoto(ownPhoto, in: match, ownerID: uid) }
+        }
     }
     func compatibility(with person: CommunityProfile) -> MusicCompatibility.Result? {
         guard let uid, let profile, profile.id == uid, profile.active, person.id != uid else { return nil }
         return MusicCompatibility.compare(profile, person)
+    }
+
+    func syncOwnPhoto(_ photo: Data, expectedUID: String) async {
+        guard uid == expectedUID, UIImage(data: photo) != nil else { return }
+        ownPhoto = Self.matchSizedJPEG(photo)
+        profilePhotos[expectedUID] = photo
+        guard let ownPhoto else {
+            notices = "Couldn’t prepare this photo for sharing. Choose a smaller image."
+            return
+        }
+        for match in matches { await syncPhoto(ownPhoto, in: match, ownerID: expectedUID) }
+    }
+
+    func loadMatchedPhoto(for personID: String) async {
+        guard let uid, profilePhotos[personID] == nil,
+              let match = matches.first(where: { $0.members.contains(uid) && $0.members.contains(personID) }) else { return }
+        do {
+            guard let document = try await client.get("matches/\(match.id)/photos/\(personID)"),
+                  let encoded = document.fields["photo"]?.bytesValue,
+                  let photo = Data(base64Encoded: encoded), UIImage(data: photo) != nil,
+                  self.uid == uid,
+                  matches.contains(where: { $0.id == match.id && $0.members.contains(uid) && $0.members.contains(personID) }) else { return }
+            profilePhotos[personID] = photo
+        } catch {
+            if self.uid == uid, matches.contains(where: { $0.id == match.id }) {
+                notices = "Couldn’t load this match’s photo. Refresh Matches to try again."
+            }
+        }
+    }
+
+    private func syncPhoto(_ photo: Data, in match: CommunityMatch, ownerID: String) async {
+        guard match.members.contains(ownerID), syncedPhotos[match.id] != photo else { return }
+        do {
+            try await client.put("matches/\(match.id)/photos/\(ownerID)", fields: [
+                "ownerID": .string(ownerID), "photo": .bytes(photo)
+            ])
+            syncedPhotos[match.id] = photo
+        } catch {
+            notices = "Your photo couldn’t sync to a match yet. Refresh Matches to try again."
+        }
+    }
+
+    private static func matchSizedJPEG(_ data: Data) -> Data? {
+        guard let image = UIImage(data: data) else { return nil }
+        var quality: CGFloat = 0.78
+        for _ in 0..<7 {
+            if let jpeg = image.jpegData(compressionQuality: quality), jpeg.count <= 700_000 { return jpeg }
+            quality -= 0.08
+        }
+        return nil
     }
 
     func restorePassedProfiles() async {
@@ -162,7 +232,7 @@ final class CommunityStore: ObservableObject {
         guard !cleaned.isEmpty, cleaned.count <= 60, (18...120).contains(age), bio.count <= 500 else {
             error = "Use a name up to 60 characters, age 18–120, and a bio up to 500 characters."; return
         }
-        busy = true; error = nil; notices = nil
+        busy = true; error = nil; notices = nil; matchCelebration = nil
         defer { busy = false }
         let next = CommunityProfile(id: uid, name: cleaned, age: age, bio: bio,
             artists: taste?.topArtists.prefix(10).map(\.name) ?? profile?.artists ?? [],
@@ -191,19 +261,27 @@ final class CommunityStore: ObservableObject {
     func swipe(_ person: CommunityProfile, like: Bool) async {
         guard let uid, !busy else { return }
         guard profile?.active == true else { error = "Share your profile before swiping."; return }
-        busy = true; error = nil; notices = nil
+        busy = true; error = nil; notices = nil; matchCelebration = nil
         defer { busy = false }
         do {
             try await client.put("swipes/\(uid)/outgoing/\(person.id)", fields: [
                 "fromID": .string(uid), "toID": .string(person.id), "decision": .string(like ? "like" : "pass")
             ], timestamp: "createdAt")
             candidates.removeAll { $0.id == person.id }
+            var didMatch = false
             if like, let reverse = try await client.get("swipes/\(person.id)/outgoing/\(uid)"),
                reverse.fields["decision"]?.stringValue == "like" {
                 try await createMatch(uid: uid, other: person.id)
                 notices = "You matched with \(person.name)! Open Matches to send a message."
+                didMatch = true
             }
             matches = try await fetchMatches(uid: uid)
+            if didMatch {
+                if let ownPhoto, let newMatch = matches.first(where: { $0.members.contains(uid) && $0.members.contains(person.id) }) {
+                    await syncPhoto(ownPhoto, in: newMatch, ownerID: uid)
+                }
+                matchCelebration = MatchCelebration(name: person.name)
+            }
         } catch { self.error = error.localizedDescription }
     }
 

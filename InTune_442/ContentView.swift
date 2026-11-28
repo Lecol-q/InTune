@@ -37,6 +37,9 @@ struct ContentView: View {
         .task(id: profile?.id) {
             if community.uid != nil && profile != nil { MusicProfileModel.shared.findMissingGenres() }
         }
+        .task(id: profile?.photo) {
+            if let uid = community.uid, let profile { await community.syncOwnPhoto(profile.photo, expectedUID: uid) }
+        }
         .onChange(of: scenePhase) { _, phase in
             guard community.uid != nil, profile != nil else { return }
             if phase == .active { MusicProfileModel.shared.findMissingGenres() }

@@ -38,6 +38,8 @@ struct CommunityAccountView: View {
                     TextField("A little about you", text: $bio, axis: .vertical).lineLimit(3...5)
                     Text("Your name, age, bio, and music appear in Discover. Your email stays private.")
                         .font(.footnote).foregroundStyle(.secondary)
+                    Text("Your profile photo is shared only with mutual matches.")
+                        .font(.footnote).foregroundStyle(.secondary)
                     if music.taste == nil {
                         Text("Connect Spotify in My music to add your favorites.")
                             .font(.footnote).foregroundStyle(.secondary)
@@ -228,6 +230,13 @@ struct CommunityChatView: View {
             }.padding(16)
         }
         .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let otherID = match.otherID(than: community.uid ?? "") {
+                ToolbarItem(placement: .topBarTrailing) {
+                    MatchedPhotoButton(personID: otherID, name: name, size: 38)
+                }
+            }
+        }
         .task(id: community.uid) {
             while !Task.isCancelled && community.uid != nil {
                 await loadMessages()
@@ -239,6 +248,9 @@ struct CommunityChatView: View {
     private func loadMessages() async {
         guard let expectedUID = community.uid else { messages = []; return }
         do {
+            if let otherID = match.otherID(than: expectedUID) {
+                await community.loadMatchedPhoto(for: otherID)
+            }
             let loaded = try await community.messages(in: match)
             guard community.uid == expectedUID, !Task.isCancelled else { return }
             messages = loaded; error = nil
@@ -262,6 +274,102 @@ struct CommunityChatView: View {
             if messages.contains(where: { $0.id == id }) {
                 draft = ""; pendingText = nil; pendingMessageID = nil; self.error = nil
             } else { self.error = error.localizedDescription }
+        }
+    }
+}
+
+struct MatchedPhotoButton: View {
+    let personID: String
+    let name: String
+    var size: CGFloat = 52
+    @ObservedObject private var community = CommunityStore.shared
+    @State private var showingPhoto = false
+
+    var body: some View {
+        Button { showingPhoto = true } label: {
+            Group {
+                if let data = community.profilePhotos[personID], let image = UIImage(data: data) {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    Image(systemName: "person.crop.circle.fill")
+                        .resizable().scaledToFit().foregroundStyle(InTuneBrand.pink.opacity(0.75))
+                        .padding(size * 0.08)
+                }
+            }
+            .frame(width: size, height: size)
+            .clipShape(Circle())
+            .overlay(Circle().stroke(InTuneBrand.pink.opacity(0.35), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("View \(name)’s photo")
+        .task(id: personID) { await community.loadMatchedPhoto(for: personID) }
+        .sheet(isPresented: $showingPhoto) {
+            NavigationStack {
+                Group {
+                    if let data = community.profilePhotos[personID], let image = UIImage(data: data) {
+                        Image(uiImage: image).resizable().scaledToFit().padding()
+                    } else {
+                        ContentUnavailableView("Photo unavailable", systemImage: "person.crop.circle",
+                                               description: Text("This match hasn’t shared a photo yet."))
+                    }
+                }
+                .navigationTitle(name)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { showingPhoto = false } } }
+            }
+            .presentationDetents([.medium, .large])
+        }
+    }
+}
+
+struct MatchCelebrationView: View {
+    let name: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var animate = false
+
+    var body: some View {
+        VStack(spacing: 24) {
+            Spacer()
+            ZStack {
+                Circle().stroke(InTuneBrand.pink.opacity(0.28), lineWidth: 3)
+                    .frame(width: animate ? 245 : 150, height: animate ? 245 : 150)
+                    .opacity(animate ? 0.12 : 0.8)
+                Circle().fill(InTuneBrand.pink.opacity(0.12))
+                    .frame(width: 150, height: 150)
+                Image(systemName: "heart.fill")
+                    .font(.system(size: 78, weight: .bold))
+                    .foregroundStyle(InTuneBrand.pink.gradient)
+                    .scaleEffect(animate ? 1 : 0.55)
+                    .rotationEffect(.degrees(animate ? 0 : -18))
+                    .symbolEffect(.bounce, value: animate)
+                Image(systemName: "sparkles")
+                    .font(.system(size: 34, weight: .semibold))
+                    .foregroundStyle(.orange)
+                    .offset(x: 68, y: -58)
+                    .opacity(animate ? 1 : 0)
+            }
+            Text("It’s a match!")
+                .font(.largeTitle.bold())
+                .accessibilityAddTraits(.isHeader)
+            Text("You and \(name) are in tune.")
+                .font(.title3).foregroundStyle(.secondary)
+            Text("Your match is ready in Matches.")
+                .font(.subheadline).foregroundStyle(.secondary)
+            Spacer()
+            Button("Keep discovering") { dismiss() }
+                .buttonStyle(.borderedProminent)
+                .tint(InTuneBrand.pink)
+                .controlSize(.large)
+                .padding(.bottom, 24)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(28)
+        .background(LinearGradient(colors: [InTuneBrand.pink.opacity(0.12), Color(uiColor: .systemBackground)],
+                                   startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+        .onAppear {
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.58).repeatForever(autoreverses: true)) {
+                animate = true
+            }
         }
     }
 }
