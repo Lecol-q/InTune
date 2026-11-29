@@ -306,20 +306,55 @@ final class CommunityStore: ObservableObject {
            }
        }
     
-    func messages(in match: CommunityMatch) async throws -> [CommunityMessage] {
-            guard let uid, match.members.contains(uid) else { throw CommunityError(message: "This chat is not available to your account.") }
-            return try await client.list("matches/\(match.id)/messages", orderBy: "sentAt")
-                .compactMap { doc in
-                    guard let text = doc.fields["text"]?.stringValue, let sender = doc.fields["senderID"]?.stringValue else { return nil }
-                    return CommunityMessage(id: doc.id, senderID: sender, text: text,
-                                            sentAt: Self.date(doc.fields["sentAt"]?.timestampValue),
-                                            readAt: doc.fields["readAt"].map { Self.date($0.timestampValue) })
-                }
+        func messages(in match: CommunityMatch) async throws -> [CommunityMessage] {
+        guard let uid, match.members.contains(uid) else {
+            throw CommunityError(message: "This chat is not available to your account.")
         }
-        func markRead(_ message: CommunityMessage, in match: CommunityMatch) async throws {
-            guard let uid, match.members.contains(uid), message.senderID != uid else { return }
-            try await client.put("matches/\(match.id)/messages/\(message.id)", fields: [:], timestamp: "readAt", updateMask: ["readAt"])
+        return try await client.list("matches/\(match.id)/messages", orderBy: "sentAt")
+            .compactMap { doc in
+                guard let text = doc.fields["text"]?.stringValue,
+                      let sender = doc.fields["senderID"]?.stringValue else { return nil }
+                return CommunityMessage(
+                    id: doc.id,
+                    senderID: sender,
+                    text: text,
+                    sentAt: Self.date(doc.fields["sentAt"]?.timestampValue),
+                    deliveredAt: (doc.fields["deliveredAt"]?.timestampValue).map { Self.date($0) },
+                    readAt: (doc.fields["readAt"]?.timestampValue).map { Self.date($0) }
+                )
+            }
+    }
+
+    func acknowledgeDeliveries(expectedUID: String) async {
+        guard uid == expectedUID, !Task.isCancelled,
+              let inbox = try? await fetchMatches(uid: expectedUID) else { return }
+
+        for match in inbox {
+            guard uid == expectedUID, !Task.isCancelled else { return }
+            guard let messages = try? await messages(in: match) else { continue }
+
+            for message in messages where message.senderID != expectedUID && message.deliveredAt == nil {
+                guard uid == expectedUID, !Task.isCancelled else { return }
+                try? await markDelivered(message, in: match, expectedUID: expectedUID)
+            }
         }
+    }
+
+    func markDelivered(_ message: CommunityMessage, in match: CommunityMatch, expectedUID: String) async throws {
+        guard uid == expectedUID, !Task.isCancelled, match.members.contains(expectedUID),
+              message.senderID != expectedUID, message.deliveredAt == nil else { return }
+        try await client.setServerTimestamp(
+            "deliveredAt", at: "matches/\(match.id)/messages/\(message.id)"
+        )
+    }
+
+    func markRead(_ message: CommunityMessage, in match: CommunityMatch, expectedUID: String) async throws {
+        guard uid == expectedUID, !Task.isCancelled, match.members.contains(expectedUID),
+              message.senderID != expectedUID, message.readAt == nil else { return }
+        try await client.setServerTimestamp(
+            "readAt", at: "matches/\(match.id)/messages/\(message.id)"
+        )
+    }
     
         func send(_ text: String, in match: CommunityMatch, messageID: String) async throws {
             guard let uid, match.members.contains(uid) else { throw CommunityError(message: "Match before messaging.") }
