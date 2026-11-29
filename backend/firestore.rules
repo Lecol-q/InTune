@@ -79,6 +79,17 @@ service cloud.firestore {
           request.resource.data.senderID == request.auth.uid &&
           request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000 &&
           request.resource.data.sentAt == request.time;
+
+ allow update: if participant(matchID) &&
+          request.auth.uid != resource.data.senderID &&
+          (
+            (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deliveredAt']) &&
+              !('deliveredAt' in resource.data) &&
+              request.resource.data.deliveredAt == request.time) ||
+            (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt']) &&
+              'deliveredAt' in resource.data && !('readAt' in resource.data) &&
+              request.resource.data.readAt == request.time)
+          );
       }
       match /photos/{uid} {
         allow get: if participant(matchID);
