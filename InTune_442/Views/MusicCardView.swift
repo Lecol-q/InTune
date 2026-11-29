@@ -3,74 +3,53 @@ import SwiftUI
 struct MusicCardView: View {
     @ObservedObject private var community = CommunityStore.shared
     @ObservedObject private var music = MusicProfileModel.shared
-    @ObservedObject private var demo = DemoSession.shared
+    @ObservedObject private var swipeFeedback = CardSwipeFeedback.shared
+
+    private struct MusicSharingRequest: Equatable {
+        let uid: String?
+        let taste: MusicTaste?
+        let active: Bool
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 22) {
-                if demo.isActive { DemoBadge() }
-                if music.connected || community.uid != nil {
-                    LocalTestProfileDiscoveryView()
-                    Divider()
-                }
-                if community.uid != nil || !demo.isActive {
+        GeometryReader { geometry in
+            ZStack(alignment: .topLeading) {
+                ScrollView {
                     CommunityDiscoveryView()
+                        .padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 10)
+                        .frame(maxWidth: 560)
+                        .frame(minHeight: geometry.size.height, alignment: .top)
+                        .frame(maxWidth: .infinity)
                 }
-                if demo.isActive, let person = demo.remaining.first {
-                    HStack {
-                        Text("Find your frequency").font(.title2.bold())
-                        Spacer()
-                        Text("\(demo.remaining.count) left").foregroundStyle(.secondary)
-                    }
-                    VStack(alignment: .leading, spacing: 20) {
-                        MusicArtwork(title: person.taste.showcaseTrack?.name ?? "InTune Sessions")
-                        HStack {
-                            Text("\(person.name), \(person.age)").font(.largeTitle.bold())
-                            Spacer()
-                            Image(systemName: "headphones").foregroundStyle(InTuneBrand.pink)
-                        }
-                        Text(person.bio).font(.body)
-                        if let song = person.taste.showcaseTrack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Label("SHOWCASE SONG", systemImage: "music.note").font(.caption.bold()).foregroundStyle(.secondary)
-                                Text(song.name).font(.headline)
-                                Text(song.artists.map(\.name).joined(separator: ", ")).foregroundStyle(.secondary)
-                            }
-                        }
-                        Text(person.taste.summary).font(.subheadline)
-                        let shared = demo.sharedGenres(with: person)
-                        Label(shared.isEmpty ? "A new sound to explore" : "You share: " + shared.prefix(3).joined(separator: ", "),
-                              systemImage: "waveform.path").font(.subheadline).foregroundStyle(InTuneBrand.pink)
-                        Text("Photos stay hidden before a mutual match.").font(.caption).foregroundStyle(.secondary)
-                    }
-                    .padding(22)
-                    .background(.background, in: RoundedRectangle(cornerRadius: 28))
-                    .overlay(RoundedRectangle(cornerRadius: 28).stroke(InTuneBrand.pink.opacity(0.2)))
-                    .shadow(color: InTuneBrand.pink.opacity(0.1), radius: 16, y: 8)
-                    .horizontalCardSwipe { like in
-                        demo.decide(person, like: like)
-                    }
-                    HStack(spacing: 30) {
-                        Button { demo.decide(person, like: false) } label: {
-                            Label("Pass", systemImage: "xmark").frame(minWidth: 85)
-                        }.tint(.secondary).buttonStyle(.bordered)
-                        Button { demo.decide(person, like: true) } label: {
-                            Label("Like", systemImage: "heart.fill").frame(minWidth: 85)
-                        }.tint(InTuneBrand.pink).buttonStyle(.borderedProminent)
-                    }.controlSize(.large)
-                    Text("Swipe left to pass, right to like. Likes appear on Home.")
-                        .font(.caption).foregroundStyle(.secondary)
-                } else if demo.isActive {
-                    ContentUnavailableView("You're all caught up", systemImage: "checkmark.circle",
-                        description: Text("You've explored every sample profile. Your demo likes are on Home."))
-                    Button("Restart demo cards") { demo.resetCards() }.buttonStyle(.borderedProminent)
+                if swipeFeedback.horizontalOffset != 0 {
+                    let swipingLeft = swipeFeedback.horizontalOffset < 0
+                    let tint: Color = swipingLeft ? .red : .green
+                    LinearGradient(
+                        stops: [
+                            .init(color: tint.opacity(swipeFeedback.intensity), location: 0),
+                            .init(color: tint.opacity(swipeFeedback.intensity * 0.55), location: 0.35),
+                            .init(color: .clear, location: 0.8),
+                            .init(color: .clear, location: 1)
+                        ],
+                        startPoint: swipingLeft ? .leading : .trailing,
+                        endPoint: swipingLeft ? .trailing : .leading
+                    )
+                    .frame(width: geometry.size.width / 2, height: geometry.size.height)
+                    .frame(maxWidth: .infinity, alignment: swipingLeft ? .leading : .trailing)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
-            }.padding(20)
+            }
         }
         .background(InTuneBrand.pink.opacity(0.035))
         .navigationTitle("Discover")
         .inTuneCornerMark()
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: MusicSharingRequest(uid: community.uid, taste: music.taste, active: community.profile?.active == true)) {
+            guard let uid = community.uid, music.connected, let taste = music.taste else { return }
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            await community.updateSharedMusic(taste, expectedUID: uid)
+        }
     }
 }
 
@@ -78,7 +57,7 @@ struct DemoBadge: View {
     var body: some View {
         Label("DEMO · Fictional people and music", systemImage: "sparkles")
             .font(.caption.bold()).foregroundStyle(InTuneBrand.pink)
-            .padding(.horizontal, 14).padding(.vertical, 9)
+            .padding(.horizontal, 14).padding(.vertical, 8)
             .background(InTuneBrand.pink.opacity(0.09), in: Capsule())
     }
 }
@@ -88,17 +67,17 @@ struct MusicArtwork: View {
     let title: String
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 22)
+            RoundedRectangle(cornerRadius: 18)
                 .fill(LinearGradient(colors: [.indigo, InTuneBrand.pink, .pink], startPoint: .topLeading, endPoint: .bottomTrailing))
-            HStack(alignment: .center, spacing: 7) {
+            HStack(alignment: .center, spacing: 6) {
                 ForEach(0..<17) { index in
                     Capsule().fill(.white.opacity(0.65))
-                        .frame(width: 6, height: CGFloat([22, 44, 70, 36, 90, 55, 110][index % 7]))
+                        .frame(width: 5, height: CGFloat([18, 36, 54, 28, 72, 42, 88][index % 7]))
                 }
             }.accessibilityHidden(true)
-            VStack { Spacer(); Text(title).font(.headline).foregroundStyle(.white).padding(16) }
+            VStack { Spacer(); Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.white).padding(12).lineLimit(1) }
         }
-        .frame(height: 190)
+        .frame(height: 104)
         .accessibilityLabel("Decorative music artwork for \(title)")
     }
 }

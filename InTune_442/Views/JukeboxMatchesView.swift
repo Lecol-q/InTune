@@ -1,15 +1,12 @@
 import SwiftUI
+import UIKit
 
 /// The Matches tab as a restrained jukebox selection board; every tile opens its chat.
 struct CommunityMatchesView: View {
-    @ObservedObject private var music = MusicProfileModel.shared
-    @ObservedObject private var tests = LocalTestProfiles.shared
     @ObservedObject private var community = CommunityStore.shared
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var selectedTestChat: LocalTestProfile?
-    private var testMatches: [LocalTestProfile] { music.connected || community.uid != nil ? tests.matched : [] }
     private var sharedMatches: [CommunityMatch] { community.uid != nil ? community.matches : [] }
-    private var count: Int { testMatches.count + sharedMatches.count }
+    private var count: Int { sharedMatches.count }
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 260 : 135), spacing: 12, alignment: .top)]
     }
@@ -49,19 +46,6 @@ struct CommunityMatchesView: View {
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }.padding(.vertical, 22)
                     }
-                    if !testMatches.isEmpty {
-                        Label("Test selections · on this device", systemImage: "testtube.2")
-                            .font(.caption).foregroundStyle(.secondary)
-                        LazyVGrid(columns: columns, spacing: 12) {
-                            ForEach(testMatches) { person in
-                                Button { selectedTestChat = person } label: {
-                                    JukeboxMatchTile(code: selectionCode(for: person), name: person.name,
-                                        song: person.showcaseSong.title, artist: person.showcaseSong.artist,
-                                        hasUnread: tests.unreadCount(for: person) > 0, isTest: true)
-                                }.buttonStyle(JukeboxSelectionStyle())
-                            }
-                        }
-                    }
                     if !sharedMatches.isEmpty {
                         Text("Your matches").font(.caption).foregroundStyle(.secondary)
                         LazyVGrid(columns: columns, spacing: 12) {
@@ -74,8 +58,17 @@ struct CommunityMatchesView: View {
                                     } label: {
                                         JukeboxMatchTile(code: "B\(index + 1)", name: person?.name ?? "Your match",
                                             song: song?.title ?? (person?.showcase.isEmpty == false ? (person?.showcase ?? "") : "No showcase song yet"),
-                                            artist: song?.artist ?? "", hasUnread: false, isTest: false)
-                                    }.buttonStyle(JukeboxSelectionStyle())
+                                            artist: song?.artist ?? "", hasUnread: false,
+                                            photo: community.profilePhotos[other])
+                                    }
+                                    .buttonStyle(JukeboxSelectionStyle())
+                                    .task(id: match.id) {
+                                        for _ in 0..<5 {
+                                            await community.loadMatchedPhoto(for: other)
+                                            if community.profilePhotos[other] != nil { break }
+                                            do { try await Task.sleep(for: .seconds(2)) } catch { break }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -90,12 +83,12 @@ struct CommunityMatchesView: View {
                         .font(.footnote)
                 }
                 if let error = community.error { Text(error).foregroundStyle(.red).font(.footnote) }
+                if let notice = community.notices { Text(notice).foregroundStyle(InTuneBrand.pink).font(.footnote) }
             }.padding(20)
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("Matches")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $selectedTestChat) { person in LocalTestChatView(profile: person) }
         .inTuneCornerMark()
         .refreshable { await community.refresh() }
         .task(id: community.uid) {
@@ -105,9 +98,7 @@ struct CommunityMatchesView: View {
             }
         }
     }
-    private func selectionCode(for person: LocalTestProfile) -> String {
-        "A\((LocalTestProfile.women.firstIndex { $0.id == person.id } ?? 0) + 1)"
-    }
+
 }
 
 private struct JukeboxMatchTile: View {
@@ -116,7 +107,7 @@ private struct JukeboxMatchTile: View {
     let song: String
     let artist: String
     let hasUnread: Bool
-    let isTest: Bool
+    let photo: Data?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -130,10 +121,24 @@ private struct JukeboxMatchTile: View {
                     .shadow(color: hasUnread ? InTuneBrand.pink.opacity(0.4) : .clear, radius: 4)
                     .accessibilityHidden(true)
             }
-            Text(name).font(.title3.bold()).foregroundStyle(.primary).lineLimit(2)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(song).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
-                if !artist.isEmpty { Text(artist).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+            HStack(alignment: .center, spacing: 11) {
+                Group {
+                    if let photo, let image = UIImage(data: photo) {
+                        Image(uiImage: image).resizable().scaledToFill()
+                    } else {
+                        Image(systemName: "person.crop.circle.fill")
+                            .resizable().scaledToFit().foregroundStyle(InTuneBrand.pink.opacity(0.75))
+                            .padding(7)
+                    }
+                }
+                .frame(width: 62, height: 62)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(name).font(.title3.bold()).foregroundStyle(.primary).lineLimit(2)
+                    Text(song).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
+                    if !artist.isEmpty { Text(artist).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                }
             }
             Spacer(minLength: 0)
             Label(hasUnread ? "New message" : "Open chat", systemImage: hasUnread ? "bubble.left.fill" : "arrow.up.right")
@@ -146,7 +151,7 @@ private struct JukeboxMatchTile: View {
                 .frame(width: 3).padding(.vertical, 16)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(code). \(name). \(song). \(artist). \(hasUnread ? "New message." : "Open chat.")\(isTest ? " Fictional test profile." : "")")
+        .accessibilityLabel("\(code). \(name). \(song). \(artist). \(hasUnread ? "New message." : "Open chat.")")
     }
 }
 

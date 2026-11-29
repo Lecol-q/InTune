@@ -6,25 +6,34 @@ struct LocalTestProfile: Identifiable, Equatable {
     let name: String
     let age: Int
     let bio: String
+    let artists: [String]
     let genres: [String]
     let showcaseSong: ShowcaseSong
     let greeting: String
 
+    var musicProfile: CommunityProfile {
+        CommunityProfile(id: id, name: name, age: age, bio: bio, artists: artists, genres: genres,
+            showcase: showcaseSong.title + " — " + showcaseSong.artist, active: true)
+    }
+
     static let women: [LocalTestProfile] = [
         .init(id: "test-ava", name: "Ava", age: 22,
               bio: "Small concerts, long walks, and a playlist for every mood. Send me your favorite late-night song.",
+              artists: ["Beach House", "Clairo", "Men I Trust", "Lana Del Rey", "The Marías"],
               genres: ["indie pop", "dream pop", "alternative r&b"],
               showcaseSong: ShowcaseSong(title: "Space Song", artist: "Beach House", appleTrackID: 997914096,
                   spotifyURL: "https://open.spotify.com/track/7H0ya83CMmgFcOhw0UB6ow"),
               greeting: "Hey! What's one song you could listen to on repeat all day?"),
         .init(id: "test-maya", name: "Maya", age: 23,
               bio: "R&B and soul on the daily. My favorite way to get to know someone is trading playlists.",
+              artists: ["SZA", "Frank Ocean", "Drake", "Brent Faiyaz", "Summer Walker"],
               genres: ["contemporary r&b", "neo soul", "alternative r&b"],
               showcaseSong: ShowcaseSong(title: "Snooze", artist: "SZA", appleTrackID: 1796270661,
                   spotifyURL: "https://open.spotify.com/track/4iZ4pt7kvcaH6Yo8UoZ4s2"),
               greeting: "Hi! We matched 🎶 What have you been listening to lately?"),
         .init(id: "test-zoe", name: "Zoe", age: 24,
               bio: "Dusty samples, underground records, and jazz-rap deep cuts. Always looking for a new project to get lost in.",
+              artists: ["Freddie Gibbs", "Madlib", "MF DOOM", "Earl Sweatshirt", "Summrs"],
               genres: ["underground hip hop", "jazz rap", "boom bap"],
               showcaseSong: ShowcaseSong(title: "Crime Pays", artist: "Freddie Gibbs & Madlib", appleTrackID: 1464243887,
                   spotifyURL: "https://open.spotify.com/track/4w5m4X0OZ2IslxNOgtntTN"),
@@ -36,6 +45,7 @@ struct LocalTestProfile: Identifiable, Equatable {
 @MainActor
 final class LocalTestProfiles: ObservableObject {
     static let shared = LocalTestProfiles()
+    static let enabledStorageKey = "intune.testProfiles.enabled"
     struct Entry: Codable, Equatable {
         var matched = false
         var passed = false

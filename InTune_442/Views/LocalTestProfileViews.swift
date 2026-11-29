@@ -10,7 +10,7 @@ struct LocalTestProfileDiscoveryView: View {
     var body: some View {
         if signedIn {
             VStack(spacing: 18) {
-                Label("Fictional test profiles · instant test matches", systemImage: "testtube.2")
+                Label("Test profiles", systemImage: "testtube.2")
                     .font(.caption).foregroundStyle(.secondary)
                 if let person = tests.remaining.first {
                     VStack(alignment: .leading, spacing: 18) {
@@ -18,12 +18,22 @@ struct LocalTestProfileDiscoveryView: View {
                         Text("\(person.name), \(person.age)").font(.largeTitle.bold())
                         Text(person.bio)
                         GenreTags(genres: person.genres)
-                        Text("Swipe right to match. She'll send a scripted first message.")
+                        if let profile = community.profile, profile.id == community.uid {
+                            CompatibilitySummaryView(result: MusicCompatibility.compare(profile, person.musicProfile))
+                        } else {
+                            Text("Share your music profile to see your score.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Text(person.artists.joined(separator: ", "))
+                            .font(.caption).foregroundStyle(.secondary)
+
+                        Text("Sample profile · swipe right for a test match.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     .padding(22).frame(maxWidth: .infinity, alignment: .leading)
                     .background(.background, in: RoundedRectangle(cornerRadius: 28))
                     .overlay(RoundedRectangle(cornerRadius: 28).stroke(InTuneBrand.pink.opacity(0.25)))
+                    .id(person.id)
                     .horizontalCardSwipe(enabled: signedIn) { liked in
                         if liked { like(person) }
                         else { tests.pass(person, signedIn: signedIn) }
@@ -57,6 +67,8 @@ struct LocalTestProfileDiscoveryView: View {
                 if let error = tests.error { Text(error).foregroundStyle(.red).font(.footnote) }
             }
             .sheet(item: $chat) { person in LocalTestChatView(profile: person) }
+        } else {
+            Text("Sign in to try the test profiles.").font(.footnote).foregroundStyle(.secondary)
         }
     }
     private func like(_ profile: LocalTestProfile) {

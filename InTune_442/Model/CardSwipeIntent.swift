@@ -6,9 +6,13 @@ struct CardSwipeIntent {
     enum Decision: Equatable { case pass, like }
     private(set) var axis: Axis = .undecided
 
+    static func isHorizontal(x: Double, y: Double) -> Bool {
+        abs(x) > abs(y) * 1.3
+    }
+
     mutating func update(x: Double, y: Double) {
         guard axis == .undecided, max(abs(x), abs(y)) >= 12 else { return }
-        if abs(x) > abs(y) * 1.3 { axis = .horizontal }
+        if Self.isHorizontal(x: x, y: y) { axis = .horizontal }
         else if abs(y) > abs(x) * 1.3 { axis = .vertical }
     }
     func decision(x: Double, y: Double) -> Decision? {

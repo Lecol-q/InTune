@@ -4,8 +4,6 @@ struct HomeView: View {
     @ObservedObject private var community = CommunityStore.shared
     @ObservedObject private var music = MusicProfileModel.shared
     @ObservedObject private var demo = DemoSession.shared
-    @ObservedObject private var testProfiles = LocalTestProfiles.shared
-    @State private var selectedTestChat: LocalTestProfile?
     @State private var selectedTab = 0
 
     var body: some View {
@@ -19,10 +17,10 @@ struct HomeView: View {
                         NavigationLink {
                             CommunityAccountView()
                         } label: {
-                            Label(community.uid == nil ? "Connect with your teammates" : "Manage shared profile", systemImage: "person.2")
+                            Label(community.uid == nil ? "Connect with your teammates" : "Manage profile", systemImage: "person.2")
                         }
                         if community.uid != nil {
-                            Text("You have \(community.matches.count) shared matches").font(.subheadline).foregroundStyle(.secondary)
+                            Text("You have \(community.matches.count) \(community.matches.count == 1 ? "match" : "matches")").font(.subheadline).foregroundStyle(.secondary)
                         }
                         if demo.isActive {
                             DemoBadge()
@@ -51,19 +49,6 @@ struct HomeView: View {
                             Button("View my music overview") { selectedTab = 2 }
                             Button("Reset demo likes and passes", role: .destructive) { demo.resetCards() }
                         } else {
-                            if music.connected || community.uid != nil {
-                                if testProfiles.matched.isEmpty {
-                                    Button("Meet Ava, Maya, and Zoe · test profiles") { selectedTab = 1 }
-                                        .buttonStyle(.borderedProminent)
-                                } else {
-                                    Text("Your test chats").font(.headline)
-                                    ForEach(testProfiles.matched) { person in
-                                        Button { selectedTestChat = person } label: {
-                                            Label("Message \(person.name)", systemImage: "bubble.left.and.bubble.right")
-                                        }.buttonStyle(.bordered)
-                                    }
-                                }
-                            }
                             if let taste = music.taste {
                                 Text("Your music taste").font(.title2.bold())
                                 Text(taste.summary)
@@ -92,8 +77,10 @@ struct HomeView: View {
             NavigationStack { CommunityMatchesView() }
                 .tabItem { Label("Matches", systemImage: "bubble.left.and.bubble.right") }.tag(3)
         }.tint(InTuneBrand.pink)
-            .sheet(item: $selectedTestChat) { person in LocalTestChatView(profile: person) }
             .task(id: community.uid) { await community.refresh() }
+            .fullScreenCover(item: $community.matchCelebration) { celebration in
+                MatchCelebrationView(name: celebration.name)
+            }
     }
 
     private func stat(_ value: String, _ label: String) -> some View {
