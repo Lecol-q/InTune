@@ -1,4 +1,4 @@
-import SwiftUI
+    import SwiftUI
 
 struct LocalTestProfileDiscoveryView: View {
     @ObservedObject private var music = MusicProfileModel.shared
@@ -102,6 +102,12 @@ struct LocalTestChatView: View {
                                         if message.sentByMe { Spacer(minLength: 40) }
                                         VStack(alignment: .leading, spacing: 5) {
                                             Text(message.text).textSelection(.enabled)
+                                            Text(message.createdAt.formatted(
+                                                date: Calendar.current.isDateInToday(message.createdAt) ? .omitted : .abbreviated,
+                                                    time: .shortened
+                                                            ))
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
                                             Text(message.sentByMe ? "You · saved on this device" : "\(profile.name) · scripted message")
                                                 .font(.caption2).foregroundStyle(.secondary)
                                         }.padding(12)
