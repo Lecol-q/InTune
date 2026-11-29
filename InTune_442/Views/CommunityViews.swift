@@ -199,6 +199,8 @@ struct CommunityChatView: View {
     let match: CommunityMatch
     let name: String
     @ObservedObject private var community = CommunityStore.shared
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var visible = false
     @State private var messages: [CommunityMessage] = []
     @State private var draft = ""
     @State private var error: String?
