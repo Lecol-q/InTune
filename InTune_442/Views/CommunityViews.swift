@@ -250,16 +250,17 @@ struct CommunityChatView: View {
                 }
             }
         }
-        .task(id: community.uid) {
-            while !Task.isCancelled && community.uid != nil {
+        
+        .onAppear { visible = true }
+        .onDisappear { visible = false }
+        .task(id: scenePhase == .active && visible ? community.uid : nil) {
+            while !Task.isCancelled && scenePhase == .active && visible && community.uid != nil {
                 await loadMessages()
                 do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { break }
             }
         }
         .onChange(of: community.uid) { _, _ in messages = []; draft = ""; pending = nil }
     }
-
-    // MARK: - Bubble + receipts
 
     private func bubble(text: String, mine: Bool, time: Date?, receipt: String?, receiptColor: Color) -> some View {
         HStack {
