@@ -283,7 +283,7 @@ struct CommunityChatView: View {
 
     private func receiptText(for message: CommunityMessage) -> String {
         if let readAt = message.readAt { return "Read " + stamp(readAt) }
-        return "Delivered"
+        return message.deliveredAt == nil ? "Sent" : "Delivered"
     }
 
     private func stamp(_ date: Date) -> String {
@@ -308,9 +308,15 @@ struct CommunityChatView: View {
             guard community.uid == expectedUID, !Task.isCancelled else { return }
             messages = loaded; error = nil
             if let pending, loaded.contains(where: { $0.id == pending.id }) { self.pending = nil }
+            
             for message in loaded where message.senderID != expectedUID && message.readAt == nil {
-                try await community.markRead(message, in: match)
+                guard scenePhase == .active, visible,
+                      community.uid == expectedUID, !Task.isCancelled else { return }
+                try? await community.markDelivered(message, in: match, expectedUID: expectedUID)
+                guard scenePhase == .active, visible else { return }
+                try? await community.markRead(message, in: match, expectedUID: expectedUID)
             }
+            
         } catch {
             guard community.uid == expectedUID, !Task.isCancelled else { return }
             self.error = error.localizedDescription
