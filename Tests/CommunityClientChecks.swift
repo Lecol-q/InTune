@@ -10,6 +10,7 @@ enum MusicVault {
     static func delete(_ key: String) throws { data[key] = nil }
 }
 final class CommunityMock: URLProtocol {
+    static var authFailure: String?
     static var requests: [URLRequest] = []
     static var commit: [String: Any]?
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -37,8 +38,13 @@ final class CommunityMock: URLProtocol {
             precondition(request.value(forHTTPHeaderField: "Authorization") == nil)
             let object = try! JSONSerialization.jsonObject(with: bodyData()) as! [String: Any]
             precondition(object["email"] as? String == "alice@example.test")
-            body = #"{"localId":"alice","idToken":"test-id-token","refreshToken":"test-refresh-token","expiresIn":"3600"}"#
-            status = 200
+            if let failure = Self.authFailure {
+                body = #"{"error":{"message":"\#(failure)"}}"#
+                status = 400
+            } else {
+                body = #"{"localId":"alice","idToken":"test-id-token","refreshToken":"test-refresh-token","expiresIn":"3600"}"#
+                status = 200
+            }
         } else {
             precondition(host == "firestore.googleapis.com")
             precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-id-token")
@@ -71,6 +77,20 @@ final class CommunityMock: URLProtocol {
         let sessionConfig = URLSessionConfiguration.ephemeral
         sessionConfig.protocolClasses = [CommunityMock.self]
         let client = FirebaseCommunityClient(config: config, http: URLSession(configuration: sessionConfig))
+        for (reason, expected) in [("EMAIL_EXISTS", "already has an InTune account"),
+                                   ("WEAK_PASSWORD : At least 8 characters", "At least 8 characters"),
+                                   ("OPERATION_NOT_ALLOWED", "disabled"),
+                                   ("CONFIGURATION_NOT_FOUND", "CONFIGURATION_NOT_FOUND")] {
+            CommunityMock.authFailure = reason
+            do {
+                try await client.signIn(email: "alice@example.test", password: "test", create: true)
+                preconditionFailure("Signup should fail")
+            } catch {
+                precondition(error.localizedDescription.contains(expected))
+                precondition(client.uid == nil)
+            }
+        }
+        CommunityMock.authFailure = nil
         try await client.signIn(email: "alice@example.test", password: "not-a-real-password", create: false)
         precondition(client.uid == "alice")
         try await client.put("profiles/alice", fields: fields)

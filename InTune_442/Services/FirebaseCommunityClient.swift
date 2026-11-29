@@ -136,11 +136,29 @@ final class FirebaseCommunityClient {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if (200..<300).contains(status) { return data }
         if status == 404 && allowMissing { return Data() }
+        if url.host == "identitytoolkit.googleapis.com", status == 400 || status == 403 {
+            struct AuthFailure: Decodable {
+                struct Detail: Decodable { let message: String }
+                let error: Detail
+            }
+            let detail = try? JSONDecoder().decode(AuthFailure.self, from: data).error.message
+            let code = detail?.components(separatedBy: ":").first?.trimmingCharacters(in: .whitespaces)
+            let message: String
+            switch code {
+            case "EMAIL_EXISTS": message = "This email already has an InTune account. Sign in or use a different email."
+            case "INVALID_EMAIL": message = "Enter a valid email address."
+            case "WEAK_PASSWORD", "PASSWORD_DOES_NOT_MEET_REQUIREMENTS":
+                message = "Choose a stronger password. " + (detail?.components(separatedBy: ":").dropFirst().joined(separator: ":").trimmingCharacters(in: .whitespaces) ?? "")
+            case "OPERATION_NOT_ALLOWED": message = "Email/password accounts are disabled for this Firebase project."
+            case "INVALID_LOGIN_CREDENTIALS", "EMAIL_NOT_FOUND", "INVALID_PASSWORD":
+                message = "Check your InTune email and password and try again."
+            case "TOO_MANY_ATTEMPTS_TRY_LATER": message = "Too many attempts. Wait a moment before trying again."
+            default: message = "Firebase Authentication rejected the request (HTTP \(status)). " + (detail ?? "Please try again later.")
+            }
+            throw CommunityError(message: message)
+        }
         switch status {
         case 400:
-            if url.host == "identitytoolkit.googleapis.com" {
-                throw CommunityError(message: "Could not sign in or create the account. Check your email/password, password requirements, and that Email/Password sign-in is enabled in Firebase.")
-            }
             throw CommunityError(message: "Firebase rejected this request. Check the project's database and configuration.")
         case 401: throw CommunityError(message: "Your InTune session expired. Sign out and sign in again.")
         case 403: throw CommunityError(message: "Firebase denied access. Make sure the supplied Firestore rules are deployed to this project.")

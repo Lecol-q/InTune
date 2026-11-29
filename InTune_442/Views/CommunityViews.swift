@@ -6,73 +6,262 @@ struct CommunityAccountView: View {
     @ObservedObject private var music = MusicProfileModel.shared
     @State private var email = ""
     @State private var password = ""
-    @State private var creating = false
+    @State private var creating: Bool
     @State private var name = ""
-    @State private var age = 21
     @State private var bio = ""
 
+    init(creating: Bool = false) {
+        _creating = State(initialValue: creating)
+    }
+
+    private enum Field: Hashable { case email, password }
+
+    @FocusState private var focusedField: Field?
+
+    private var canAuthenticate: Bool {
+        !community.busy && !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
+    }
+
     var body: some View {
-        Form {
-            if !community.configured {
-                Section("Account unavailable") {
-                    Text("We couldn’t connect your account. Please try again later.")
-                }
-            } else if community.uid == nil {
-                Section("Welcome to InTune") {
-                    Text("Sign in to meet people who share your taste.")
-                    Toggle("New to InTune?", isOn: $creating)
-                    TextField("Email", text: $email).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    SecureField("Password", text: $password).textContentType(creating ? .newPassword : .password)
-                    Button(creating ? "Create account" : "Sign in") {
-                        Task {
-                            await community.signIn(email: email, password: password, create: creating)
-                            password = ""
-                            fillProfile()
-                        }
-                    }.disabled(community.busy || email.isEmpty || password.isEmpty)
-                }
-            } else {
-                Section("Your profile") {
-                    TextField("Name", text: $name).textContentType(.givenName)
-                    Stepper("Age: \(age)", value: $age, in: 18...120)
-                    TextField("A little about you", text: $bio, axis: .vertical).lineLimit(3...5)
-                    Text("Your name, age, bio, and music appear in Discover. Your email stays private.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    Text("Your profile photo is shared only with mutual matches.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    if music.taste == nil {
-                        Text("Connect Spotify in My music to add your favorites.")
-                            .font(.footnote).foregroundStyle(.secondary)
+        ScrollView {
+            VStack(spacing: 20) {
+                if !community.configured {
+                    accountCard {
+                        Text("Account unavailable").font(.title3.bold())
+                        Text("We couldn’t connect your account. Please try again later.")
+                            .foregroundStyle(.secondary)
                     }
-                    Button(community.profile?.active == true ? "Save changes" : "Start discovering") {
-                        Task { await community.publish(name: name, age: age, bio: bio, taste: music.taste) }
-                    }.disabled(community.busy || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    if community.profile?.active == true {
-                        Button("Hide profile", role: .destructive) { Task { await community.hideProfile() } }.disabled(community.busy)
-                    }
-                }
-                Section {
-                    Button("Sign out", role: .destructive) { community.signOut() }.disabled(community.busy)
-                    Text("Your profile stays visible when you sign out. Hide it to take a break.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                } else if community.uid == nil {
+                    accountHeader
+                    credentials
+                } else {
+                    sharedProfile
                 }
             }
-            if community.busy { ProgressView("Just a moment…") }
-            if let error = community.error { Section { Text(error).foregroundStyle(.red) } }
-            if let notice = community.notices { Section { Text(notice) } }
+            .frame(maxWidth: 460)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 24)
+            .frame(maxWidth: .infinity)
         }
+        .scrollDismissesKeyboard(.interactively)
+        .background {
+            LinearGradient(colors: [InTuneBrand.pink.opacity(0.22), Color(uiColor: .systemBackground)],
+                           startPoint: .topLeading, endPoint: .center)
+                .ignoresSafeArea()
+        }
+        .tint(InTuneBrand.pink)
         .navigationTitle(community.uid == nil ? "InTune account" : "Edit profile")
+        .navigationBarTitleDisplayMode(.inline)
         .task { await community.refresh(); fillProfile() }
     }
+
+    private var accountHeader: some View {
+        VStack(spacing: 8) {
+            Image("InTuneMark")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 56, height: 56)
+                .accessibilityHidden(true)
+            InTuneLogoView()
+                .accessibilityRemoveTraits(.isHeader)
+            Text(creating ? "Create your account" : "Welcome back")
+                .font(.system(.title2, design: .rounded, weight: .bold))
+                .accessibilityAddTraits(.isHeader)
+            Text(creating ? "Meet people who share your music taste." : "Sign in to find your matches.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var credentials: some View {
+        accountCard {
+            input("Email", icon: "envelope", focused: focusedField == .email) {
+                TextField("you@example.com", text: $email)
+                    .accessibilityLabel("Email")
+                    .textContentType(.emailAddress)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .focused($focusedField, equals: .email)
+                    .submitLabel(.next)
+                    .onSubmit { focusedField = .password }
+            }
+            input("Password", icon: "lock", focused: focusedField == .password) {
+                SecureField(creating ? "Choose a password" : "Enter your password", text: $password)
+                    .accessibilityLabel("Password")
+                    .textContentType(creating ? .newPassword : .password)
+                    .focused($focusedField, equals: .password)
+                    .submitLabel(.go)
+                    .onSubmit(authenticate)
+            }
+            status
+            Button(action: authenticate) {
+                primaryLabel(creating ? "Create account" : "Sign in", icon: "arrow.right")
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .disabled(!canAuthenticate)
+
+            Button {
+                creating.toggle()
+                community.error = nil
+            } label: {
+                Text(creating ? "Already have an account? Sign in" : "New to InTune? Create an account")
+                    .font(.subheadline.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .disabled(community.busy)
+        }
+    }
+
+    private var sharedProfile: some View {
+        VStack(spacing: 16) {
+            accountCard {
+                Text("Your shared profile")
+                    .font(.system(.title2, design: .rounded, weight: .bold))
+                    .accessibilityAddTraits(.isHeader)
+                input("Name", icon: "person") {
+                    TextField("Your name", text: $name)
+                        .accessibilityLabel("Name")
+                        .textContentType(.givenName)
+                }
+                if let localProfile {
+                    TimelineView(.periodic(from: .now, by: 60)) { context in
+                        if let age = localProfile.age(at: context.date) {
+                            LabeledContent("Age", value: String(age))
+                                .font(.subheadline)
+                        }
+                    }
+                }
+                input("About you", icon: "text.alignleft") {
+                    TextField("A little about you", text: $bio, axis: .vertical)
+                        .accessibilityLabel("About you")
+                        .lineLimit(3...5)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Discover shows your name, age, bio, and music. Your email stays private and only mutual matches can see your photo.")
+                    if music.taste == nil {
+                        Text("Connect Spotify in My music to add your favorites.")
+                    }
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                status
+                Button {
+                    guard let age = localProfile?.age() else { return }
+                    Task { await community.publish(name: name, age: age, bio: bio, taste: music.taste) }
+                } label: {
+                    primaryLabel(community.profile?.active == true ? "Save changes" : "Start discovering",
+                                 icon: "arrow.right")
+                }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+                .controlSize(.large)
+                .disabled(community.busy || localProfile == nil || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if community.profile?.active == true {
+                    Button("Hide profile", role: .destructive) { Task { await community.hideProfile() } }
+                        .disabled(community.busy)
+                }
+            }
+            accountCard {
+                Button("Sign out", role: .destructive) { community.signOut() }
+                    .disabled(community.busy)
+                if community.profile?.active == true {
+                    Text("Your profile stays visible when you sign out.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        if community.busy {
+            ProgressView("Just a moment…").font(.subheadline)
+        }
+        if let error = community.error {
+            Label(error, systemImage: "exclamationmark.circle")
+                .font(.footnote)
+                .foregroundStyle(.red)
+                .accessibilityAddTraits(.updatesFrequently)
+        }
+        if let notice = community.notices {
+            Label(notice, systemImage: "checkmark.circle")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func authenticate() {
+        guard canAuthenticate else { return }
+        focusedField = nil
+        Task {
+            await community.signIn(email: email, password: password, create: creating)
+            password = ""
+            fillProfile()
+        }
+    }
+
+    private func primaryLabel(_ title: String, icon: String) -> some View {
+        Label(title, systemImage: icon)
+            .font(.headline)
+            .foregroundStyle(Color(red: 0.15, green: 0.07, blue: 0.09))
+            .frame(maxWidth: .infinity, minHeight: 28)
+    }
+
+    private func accountCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 16, content: content)
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 24))
+            .overlay {
+                RoundedRectangle(cornerRadius: 24)
+                    .strokeBorder(InTuneBrand.pink.opacity(0.24))
+                    .allowsHitTesting(false)
+            }
+    }
+
+    private func input<Content: View>(_ label: String, icon: String, focused: Bool = false,
+                                      @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(label)
+                .font(.subheadline.weight(.semibold))
+                .accessibilityHidden(true)
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Image(systemName: icon)
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                content()
+                    .font(.body)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 13)
+            .frame(minHeight: 50)
+            .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 14))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14)
+                    .strokeBorder(focused ? InTuneBrand.pink : Color.secondary.opacity(0.28),
+                                  lineWidth: focused ? 2 : 1)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
     private func fillProfile() {
         if let p = community.profile {
-            name = p.name; age = p.age; bio = p.bio
+            name = p.name
+            bio = p.bio
         } else if let localProfile {
             name = localProfile.name
             bio = localProfile.bio
-            if let birthday = localProfile.birthday {
-                age = min(120, max(18, LocalProfile.calendar.dateComponents([.year], from: birthday, to: .now).year ?? 21))
-            }
         }
     }
 }

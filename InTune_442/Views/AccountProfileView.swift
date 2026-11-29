@@ -6,7 +6,9 @@ import UIKit
 struct LocalProfile: Codable, Identifiable {
     let id: UUID
     let name: String
-    let birthDate: DateComponents
+    var birthDate: DateComponents
+    var birthdateChanges: Int? = nil
+    static let birthdateChangeLimit = 3
     let email: String
     let bio: String
     let photo: Data
@@ -18,6 +20,30 @@ struct LocalProfile: Codable, Identifiable {
     }
 
     var birthday: Date? { Self.calendar.date(from: birthDate) }
+
+    var remainingBirthdateChanges: Int { max(0, Self.birthdateChangeLimit - (birthdateChanges ?? 0)) }
+
+    func age(at now: Date = .now) -> Int? {
+        let today = Self.calendar.dateComponents([.year, .month, .day], from: now)
+        guard let year = birthDate.year, let month = birthDate.month, let day = birthDate.day,
+              let currentYear = today.year, let currentMonth = today.month, let currentDay = today.day else { return nil }
+        return currentYear - year - ((currentMonth, currentDay) < (month, day) ? 1 : 0)
+    }
+
+    mutating func changeBirthdate(to date: Date) throws {
+        let components = Self.calendar.dateComponents([.year, .month, .day], from: date)
+        if components.year == birthDate.year && components.month == birthDate.month && components.day == birthDate.day { return }
+        guard remainingBirthdateChanges > 0 else {
+            throw CommunityError(message: "You’ve used all three birthdate changes on this device.")
+        }
+        var updated = self
+        updated.birthDate = components
+        guard let age = updated.age(), (18...120).contains(age) else {
+            throw CommunityError(message: "Choose a birthdate for an age between 18 and 120.")
+        }
+        updated.birthdateChanges = (birthdateChanges ?? 0) + 1
+        self = updated
+    }
 
     var validationError: String? {
         if name.isEmpty { return "Enter your name." }
@@ -44,6 +70,7 @@ struct LocalProfile: Codable, Identifiable {
         if let profile = read(destination) { return profile }
         // Only the account already signed in at upgrade may claim the old device profile.
         guard migratingLegacy, !FileManager.default.fileExists(atPath: destination.path),
+              !FileManager.default.fileExists(atPath: destination.appendingPathExtension("onboarding-backup").path),
               let legacy = read(URL.applicationSupportDirectory.appending(path: "account-profile.json")) else { return nil }
         let defaults = UserDefaults.standard
         let ownerKey = "intune.legacyProfileOwner"
@@ -54,6 +81,20 @@ struct LocalProfile: Codable, Identifiable {
             return legacy
         } catch { return nil }
     }
+
+    #if DEBUG
+    static func prepareProfileCreation(for userID: String) throws {
+        let file = file(for: userID)
+        let backup = file.appendingPathExtension("onboarding-backup")
+        let files = FileManager.default
+        _ = load(for: userID, migratingLegacy: true)
+        guard files.fileExists(atPath: file.path) else { return }
+        let destination = files.fileExists(atPath: backup.path)
+            ? backup.appendingPathExtension(UUID().uuidString)
+            : backup
+        try files.moveItem(at: file, to: destination)
+    }
+    #endif
 
     private static func read(_ file: URL) -> Self? {
         guard let data = try? Data(contentsOf: file),
@@ -73,6 +114,9 @@ struct LocalProfile: Codable, Identifiable {
 
 extension EnvironmentValues {
     @Entry var localProfile: LocalProfile? = nil
+    @Entry var changeLocalBirthdate: (Date) throws -> Void = { _ in
+        throw CocoaError(.fileWriteUnknown)
+    }
     @Entry var saveLocalProfile: (LocalProfile) throws -> Void = { _ in
         throw CocoaError(.fileWriteUnknown)
     }
@@ -216,7 +260,11 @@ struct ProfileForm: View {
                     TextField("Name", text: $name)
                         .textContentType(.name)
                     Divider()
-                    DatePicker("Date of birth", selection: $birthday, in: ...Date.now, displayedComponents: .date)
+                    if let savedBirthday = profile?.birthday {
+                        LabeledContent("Date of birth", value: savedBirthday.formatted(date: .long, time: .omitted))
+                    } else {
+                        DatePicker("Date of birth", selection: $birthday, in: ...LocalProfile.adultCutoff, displayedComponents: .date)
+                    }
                 }
                 card("About you") {
                     TextField("Write a short bio", text: $bio, axis: .vertical)
