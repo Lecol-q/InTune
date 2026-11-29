@@ -34,6 +34,19 @@ struct ContentView: View {
             profileOwnerID = uid
             profile = uid.flatMap { LocalProfile.load(for: $0) }
         }
+        
+        .task(id: scenePhase == .active ? community.uid : nil) {
+            guard scenePhase == .active, let uid = community.uid else { return }
+            while !Task.isCancelled && community.uid == uid {
+                await community.acknowledgeDeliveries(expectedUID: uid)
+                do {
+                    try await Task.sleep(nanoseconds: 15_000_000_000)
+                } catch {
+                    break
+                }
+            }
+        }
+        
         .task(id: profile?.id) {
             if community.uid != nil && profile != nil { MusicProfileModel.shared.findMissingGenres() }
         }
