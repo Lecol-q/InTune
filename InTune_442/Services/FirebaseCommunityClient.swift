@@ -256,6 +256,23 @@ final class FirebaseCommunityClient {
         )
     }
 
+        func setServerTimestamp(_ field: String, at path: String) async throws {
+        let write: [String: Any] = [
+            "currentDocument": ["exists": true],
+            "transform": [
+                "document": resourceRoot + "/" + path,
+                "fieldTransforms": [
+                    ["fieldPath": field, "setToServerValue": "REQUEST_TIME"]
+                ]
+            ]
+        ]
+        _ = try await firestore(
+            url: rootURL + ":commit",
+            method: "POST",
+            object: ["writes": [write]]
+        )
+    }
+    
     private func firestore(
         url: String,
         method: String,
