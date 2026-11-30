@@ -111,12 +111,11 @@ final class CommunityStore: ObservableObject {
             }
             matches = try await fetchMatches(uid: uid)
         }
-        // Hidden profiles may still be readable by their existing match partner.
-        for match in matches {
-            if let other = match.otherID(than: uid), people[other] == nil,
-               let document = try await client.get("profiles/" + other), let person = CommunityProfile(document: document) {
-                people[other] = person
-            }
+        func refresh() async {
+            guard uid != nil, !busy else { return }
+            busy = true; error = nil
+            defer { busy = false }
+            do { try await load() } catch { self.error = error.localizedDescription }
         }
         if hasLoadedMatches, matchCelebration == nil,
            let newlyMatched = matches.first(where: { !priorMatchIDs.contains($0.id) }),
@@ -309,26 +308,43 @@ final class CommunityStore: ObservableObject {
         }
     }
 
+       private func createMatch(uid: String, other: String) async throws {
+           let id = CommunityMatch.identifier(uid, other)
+           do {
+               try await client.put("matches/" + id, fields: ["members": .strings([uid, other].sorted())],
+                                    timestamp: "createdAt", createOnly: true)
+           } catch {
+               let existing = try await fetchMatches(uid: uid)
+               guard existing.contains(where: { $0.id == id }) else { throw error }
+           }
+       }
+    
     func messages(in match: CommunityMatch) async throws -> [CommunityMessage] {
-        guard let uid, match.members.contains(uid) else { throw CommunityError(message: "This chat is not available to your account.") }
-        return try await client.list("matches/\(match.id)/messages", orderBy: "sentAt")
-            .compactMap { doc in
-                guard let text = doc.fields["text"]?.stringValue, let sender = doc.fields["senderID"]?.stringValue else { return nil }
-                return CommunityMessage(id: doc.id, senderID: sender, text: text,
-                                        sentAt: Self.date(doc.fields["sentAt"]?.timestampValue))
-            }
+            guard let uid, match.members.contains(uid) else { throw CommunityError(message: "This chat is not available to your account.") }
+            return try await client.list("matches/\(match.id)/messages", orderBy: "sentAt")
+                .compactMap { doc in
+                    guard let text = doc.fields["text"]?.stringValue, let sender = doc.fields["senderID"]?.stringValue else { return nil }
+                    return CommunityMessage(id: doc.id, senderID: sender, text: text,
+                                            sentAt: Self.date(doc.fields["sentAt"]?.timestampValue),
+                                            readAt: doc.fields["readAt"].map { Self.date($0.timestampValue) })
+                }
+        }
+        func markRead(_ message: CommunityMessage, in match: CommunityMatch) async throws {
+            guard let uid, match.members.contains(uid), message.senderID != uid else { return }
+            try await client.put("matches/\(match.id)/messages/\(message.id)", fields: [:], timestamp: "readAt", updateMask: ["readAt"])
+        }
+    
+        func send(_ text: String, in match: CommunityMatch, messageID: String) async throws {
+            guard let uid, match.members.contains(uid) else { throw CommunityError(message: "Match before messaging.") }
+            let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty, cleaned.count <= 2000 else { throw CommunityError(message: "Messages must contain 1–2,000 characters.") }
+            try await client.put("matches/\(match.id)/messages/\(messageID)", fields: ["senderID": .string(uid), "text": .string(cleaned)],
+                                 timestamp: "sentAt", createOnly: true)
+        }
+        private static func date(_ value: String?) -> Date {
+            guard let value else { return .distantPast }
+            let fractional = ISO8601DateFormatter()
+            fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            return fractional.date(from: value) ?? ISO8601DateFormatter().date(from: value) ?? .distantPast
+        }
     }
-    func send(_ text: String, in match: CommunityMatch, messageID: String) async throws {
-        guard let uid, match.members.contains(uid) else { throw CommunityError(message: "Match before messaging.") }
-        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty, cleaned.count <= 2000 else { throw CommunityError(message: "Messages must contain 1–2,000 characters.") }
-        try await client.put("matches/\(match.id)/messages/\(messageID)", fields: ["senderID": .string(uid), "text": .string(cleaned)],
-                             timestamp: "sentAt", createOnly: true)
-    }
-    private static func date(_ value: String?) -> Date {
-        guard let value else { return .distantPast }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return fractional.date(from: value) ?? ISO8601DateFormatter().date(from: value) ?? .distantPast
-    }
-}
