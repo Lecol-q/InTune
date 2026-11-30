@@ -308,17 +308,6 @@ final class CommunityStore: ObservableObject {
         }
     }
 
-       private func createMatch(uid: String, other: String) async throws {
-           let id = CommunityMatch.identifier(uid, other)
-           do {
-               try await client.put("matches/" + id, fields: ["members": .strings([uid, other].sorted())],
-                                    timestamp: "createdAt", createOnly: true)
-           } catch {
-               let existing = try await fetchMatches(uid: uid)
-               guard existing.contains(where: { $0.id == id }) else { throw error }
-           }
-       }
-    
     func messages(in match: CommunityMatch) async throws -> [CommunityMessage] {
             guard let uid, match.members.contains(uid) else { throw CommunityError(message: "This chat is not available to your account.") }
             return try await client.list("matches/\(match.id)/messages", orderBy: "sentAt")
