@@ -78,6 +78,9 @@ struct HomeView: View {
                 .tabItem { Label("Matches", systemImage: "bubble.left.and.bubble.right") }.tag(3)
         }.tint(InTuneBrand.pink)
             .task(id: community.uid) { await community.refresh() }
+            .fullScreenCover(item: $community.matchCelebration) { celebration in
+                MatchCelebrationView(name: celebration.name)
+            }
     }
 
     private func stat(_ value: String, _ label: String) -> some View {

@@ -19,11 +19,16 @@ struct CommunityMatch: Identifiable, Equatable {
         [first, second].sorted().joined(separator: "__")
     }
 }
+struct MatchCelebration: Identifiable, Equatable {
+    let id = UUID()
+    let name: String
+}
 struct CommunityMessage: Identifiable, Equatable {
     let id: String
     let senderID: String
     let text: String
     let sentAt: Date
+    let readAt: Date?
 }
 
 struct FirebaseCommunityConfig: Codable {
@@ -54,10 +59,12 @@ struct FirestoreValue: Codable, Equatable {
     var integerValue: String?
     var booleanValue: Bool?
     var timestampValue: String?
+    var bytesValue: String?
     var arrayValue: ArrayValue?
     static func string(_ value: String) -> Self { Self(stringValue: value) }
     static func integer(_ value: Int) -> Self { Self(integerValue: String(value)) }
     static func bool(_ value: Bool) -> Self { Self(booleanValue: value) }
+    static func bytes(_ value: Data) -> Self { Self(bytesValue: value.base64EncodedString()) }
     static func strings(_ values: [String]) -> Self { Self(arrayValue: ArrayValue(values: values.map(Self.string))) }
     var strings: [String] { arrayValue?.values?.compactMap(\.stringValue) ?? [] }
 }

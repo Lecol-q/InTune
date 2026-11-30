@@ -80,6 +80,15 @@ service cloud.firestore {
           request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000 &&
           request.resource.data.sentAt == request.time;
       }
+      match /photos/{uid} {
+        allow get: if participant(matchID);
+        allow list: if false;
+        allow create, update: if participant(matchID) && request.auth.uid == uid &&
+          request.resource.data.keys().hasAll(['ownerID','photo']) &&
+          request.resource.data.keys().hasOnly(['ownerID','photo']) &&
+          request.resource.data.ownerID == uid && request.resource.data.photo is bytes &&
+          request.resource.data.photo.size() <= 700000;
+      }
     }
   }
 }

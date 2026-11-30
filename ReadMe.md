@@ -4,6 +4,8 @@
 
 # InTune
 
+https://docs.google.com/presentation/d/1srLEbRTQ634qnquVwrXuC3oSz5h6mpTWRTSM0plti-0/edit?usp=sharing
+
 **Meet through the music you love.**
 
 InTune is an iPhone dating app that helps people connect through shared music tastes. Users connect Spotify, choose a showcase song, and discover people through their music, age, and biography. A music overlap score explains what two people have in common. When both users like each other, InTune creates a match and opens a conversation.
@@ -18,7 +20,7 @@ The app connects real accounts across iPhones through Firebase Authentication an
 - Iago Light
 - Allen Bautista
 
-The project combines music integration and scoring, interface design, profile creation, and Firebase connectivity. Kamran led the Spotify and compatibility work, Collin led the discovery interface and code integration, and Iago led Firebase setup and database integration.
+The project combines music integration and scoring, interface design, profile creation, and Firebase connectivity. 
 
 ## Features
 

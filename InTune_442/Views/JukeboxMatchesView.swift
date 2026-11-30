@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The Matches tab as a restrained jukebox selection board; every tile opens its chat.
 struct CommunityMatchesView: View {
@@ -57,8 +58,17 @@ struct CommunityMatchesView: View {
                                     } label: {
                                         JukeboxMatchTile(code: "B\(index + 1)", name: person?.name ?? "Your match",
                                             song: song?.title ?? (person?.showcase.isEmpty == false ? (person?.showcase ?? "") : "No showcase song yet"),
-                                            artist: song?.artist ?? "", hasUnread: false)
-                                    }.buttonStyle(JukeboxSelectionStyle())
+                                            artist: song?.artist ?? "", hasUnread: false,
+                                            photo: community.profilePhotos[other])
+                                    }
+                                    .buttonStyle(JukeboxSelectionStyle())
+                                    .task(id: match.id) {
+                                        for _ in 0..<5 {
+                                            await community.loadMatchedPhoto(for: other)
+                                            if community.profilePhotos[other] != nil { break }
+                                            do { try await Task.sleep(for: .seconds(2)) } catch { break }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -73,6 +83,7 @@ struct CommunityMatchesView: View {
                         .font(.footnote)
                 }
                 if let error = community.error { Text(error).foregroundStyle(.red).font(.footnote) }
+                if let notice = community.notices { Text(notice).foregroundStyle(InTuneBrand.pink).font(.footnote) }
             }.padding(20)
         }
         .background(Color(uiColor: .systemGroupedBackground))
@@ -96,6 +107,7 @@ private struct JukeboxMatchTile: View {
     let song: String
     let artist: String
     let hasUnread: Bool
+    let photo: Data?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -109,10 +121,24 @@ private struct JukeboxMatchTile: View {
                     .shadow(color: hasUnread ? InTuneBrand.pink.opacity(0.4) : .clear, radius: 4)
                     .accessibilityHidden(true)
             }
-            Text(name).font(.title3.bold()).foregroundStyle(.primary).lineLimit(2)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(song).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
-                if !artist.isEmpty { Text(artist).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+            HStack(alignment: .center, spacing: 11) {
+                Group {
+                    if let photo, let image = UIImage(data: photo) {
+                        Image(uiImage: image).resizable().scaledToFill()
+                    } else {
+                        Image(systemName: "person.crop.circle.fill")
+                            .resizable().scaledToFit().foregroundStyle(InTuneBrand.pink.opacity(0.75))
+                            .padding(7)
+                    }
+                }
+                .frame(width: 62, height: 62)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(name).font(.title3.bold()).foregroundStyle(.primary).lineLimit(2)
+                    Text(song).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
+                    if !artist.isEmpty { Text(artist).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                }
             }
             Spacer(minLength: 0)
             Label(hasUnread ? "New message" : "Open chat", systemImage: hasUnread ? "bubble.left.fill" : "arrow.up.right")
