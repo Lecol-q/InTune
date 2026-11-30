@@ -25,6 +25,7 @@ final class CompatibilityFirebaseMock: URLProtocol {
     static var decisions: [String: String] = ["liked": "like"]
     static var sequence = 0
     static var publishedFields: [String: Any]?
+    static var nextReadError: URLError.Code?
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     private func body() -> [String: Any] {
@@ -47,6 +48,11 @@ final class CompatibilityFirebaseMock: URLProtocol {
         return try! JSONSerialization.jsonObject(with: JSONEncoder().encode(document))
     }
     override func startLoading() {
+        if request.httpMethod == "GET", let code = Self.nextReadError {
+            Self.nextReadError = nil
+            client?.urlProtocol(self, didFailWithError: URLError(code))
+            return
+        }
         var status = 200
         let payload: Any
         let path = request.url!.path
@@ -151,6 +157,16 @@ final class CompatibilityFirebaseMock: URLProtocol {
         precondition(store.error == nil)
         precondition(store.candidates.map(\.id) == ["same", "different", "empty"], "Normal Firebase load must rank real shared accounts and exclude reviewed/self/hidden")
         precondition(store.compatibility(with: same)?.score == 100)
+        let previousCandidates = store.candidates
+        CompatibilityFirebaseMock.nextReadError = .cancelled
+        await store.refresh()
+        precondition(store.error == nil && !store.busy, "Cancelled refreshes must not show an error or leave loading stuck")
+        precondition(store.candidates == previousCandidates, "Cancelling a refresh must retain existing profiles")
+        CompatibilityFirebaseMock.nextReadError = .notConnectedToInternet
+        await store.refresh()
+        precondition(store.error != nil && !store.busy, "Real network failures must still be visible")
+        await store.refresh()
+        precondition(store.error == nil, "A successful refresh must clear the previous network error")
         await store.swipe(same, like: false)
         await store.refresh()
         precondition(!store.candidates.contains { $0.id == same.id }, "Refresh must not resurface a reviewed profile")

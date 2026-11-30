@@ -54,10 +54,18 @@ final class CommunityStore: ObservableObject {
         } catch { self.error = error.localizedDescription }
     }
     func refresh() async {
-        guard uid != nil, !busy else { return }
+        guard !Task.isCancelled, uid != nil, !busy else { return }
         busy = true; error = nil
         defer { busy = false }
-        do { try await load() } catch { self.error = error.localizedDescription }
+        do {
+            try await load()
+        } catch {
+            // SwiftUI cancels view tasks when leaving a screen; URLSession reports
+            // this as URLError.cancelled rather than always CancellationError.
+            guard !Task.isCancelled, !(error is CancellationError),
+                  (error as? URLError)?.code != .cancelled else { return }
+            self.error = error.localizedDescription
+        }
     }
     private func load() async throws {
         guard let uid else { return }
