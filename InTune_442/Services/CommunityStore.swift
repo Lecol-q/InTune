@@ -316,6 +316,22 @@ final class CommunityStore: ObservableObject {
         }
     }
 
+    func unmatch(_ match: CommunityMatch) async throws {
+        guard !busy, let uid, match.members.contains(uid), let other = match.otherID(than: uid) else {
+            throw CommunityError(message: "This match is not available right now. Try again.")
+        }
+        busy = true
+        defer { busy = false }
+        try await client.unmatch(matchID: match.id, uid: uid, otherID: other)
+        matches.removeAll { $0.id == match.id }
+        profilePhotos[other] = nil
+        syncedPhotos[match.id] = nil
+        matchCelebration = nil
+        if let person = people[other], person.active, !candidates.contains(where: { $0.id == other }) {
+            candidates = MusicCompatibility.rankedCandidates(candidates + [person], for: profile)
+        }
+    }
+
     func messages(in match: CommunityMatch) async throws -> [CommunityMessage] {
             guard let uid, match.members.contains(uid) else { throw CommunityError(message: "This chat is not available to your account.") }
             return try await client.list("matches/\(match.id)/messages", orderBy: "sentAt")

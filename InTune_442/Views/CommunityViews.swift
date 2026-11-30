@@ -395,6 +395,9 @@ struct CommunityChatView: View {
     @State private var pending: PendingMessage?
     @State private var pendingMessageID: String?
     @State private var pendingText: String?
+    @State private var confirmingUnmatch = false
+    @State private var unmatching = false
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack {
@@ -426,16 +429,34 @@ struct CommunityChatView: View {
                     Task { await send() }
                 } label: { Image(systemName: "arrow.up.circle.fill").font(.title) }
                 .accessibilityLabel("Send message")
-                .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.count > 2000 || community.uid == nil)
+                .disabled(sending || unmatching || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.count > 2000 || community.uid == nil)
             }.padding(16)
         }
         .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("Unmatch", role: .destructive) { confirmingUnmatch = true }
+                } label: { Image(systemName: "ellipsis.circle") }
+                .disabled(sending || unmatching)
+            }
             if let otherID = match.otherID(than: community.uid ?? "") {
                 ToolbarItem(placement: .topBarTrailing) {
                     MatchedPhotoButton(personID: otherID, name: name, size: 38)
                 }
             }
+        }
+        .confirmationDialog("Unmatch with \(name)?", isPresented: $confirmingUnmatch, titleVisibility: .visible) {
+            Button("Unmatch", role: .destructive) {
+                Task {
+                    unmatching = true
+                    defer { unmatching = false }
+                    do { try await community.unmatch(match); dismiss() }
+                    catch { self.error = error.localizedDescription }
+                }
+            }
+        } message: {
+            Text("Your chat will close and their profile will return to Discover if it’s shared.")
         }
         .task(id: community.uid) {
             while !Task.isCancelled && community.uid != nil {
@@ -495,7 +516,9 @@ struct CommunityChatView: View {
             messages = loaded; error = nil
             if let pending, loaded.contains(where: { $0.id == pending.id }) { self.pending = nil }
             for message in loaded where message.senderID != expectedUID && message.readAt == nil {
-                try await community.markRead(message, in: match)
+                // Read receipts are optional: older deployed rules deny these updates.
+                // Their failure must not turn successful message delivery into an error.
+                try? await community.markRead(message, in: match)
             }
         } catch {
             guard community.uid == expectedUID, !Task.isCancelled else { return }
@@ -513,6 +536,11 @@ struct CommunityChatView: View {
         pending = PendingMessage(id: id, text: text, date: pending?.date ?? Date())
         do {
             try await community.send(draft, in: match, messageID: id)
+            if !messages.contains(where: { $0.id == id }), let uid = community.uid {
+                messages.append(CommunityMessage(id: id, senderID: uid, text: text,
+                                                 sentAt: pending?.date ?? Date(), readAt: nil))
+            }
+            pending = nil
             draft = ""; pendingText = nil; pendingMessageID = nil
             await loadMessages()
             pending = nil

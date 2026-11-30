@@ -221,6 +221,16 @@ final class FirebaseCommunityClient {
         return try JSONDecoder().decode([Row].self, from: data).compactMap(\.document)
     }
 
+    func unmatch(matchID: String, uid: String, otherID: String) async throws {
+        // Clear our like and the match together so refresh cannot recreate it.
+        _ = try await firestore(url: rootURL + ":commit", method: "POST", object: [
+            "writes": [
+                ["delete": resourceRoot + "/matches/" + matchID],
+                ["delete": resourceRoot + "/swipes/" + uid + "/outgoing/" + otherID]
+            ]
+        ])
+    }
+
     func put(
         _ path: String,
         fields: [String: FirestoreValue],

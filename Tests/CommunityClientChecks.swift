@@ -104,6 +104,11 @@ final class CommunityMock: URLProtocol {
         let messageWrite = (CommunityMock.commit!["writes"] as! [[String: Any]])[0]
         precondition((messageWrite["currentDocument"] as! [String: Bool])["exists"] == false)
         precondition((messageWrite["updateTransforms"] as! [[String: String]])[0]["setToServerValue"] == "REQUEST_TIME")
+        try await client.unmatch(matchID: "alice__bob", uid: "alice", otherID: "bob")
+        let removals = CommunityMock.commit!["writes"] as! [[String: String]]
+        precondition(removals.count == 2, "Unmatch must clear the match and own like atomically")
+        precondition(removals[0]["delete"]!.hasSuffix("/matches/alice__bob"))
+        precondition(removals[1]["delete"]!.hasSuffix("/swipes/alice/outgoing/bob"))
         let missing = try await client.get("profiles/missing")
         precondition(missing == nil)
         let empty = try await client.query(collection: "profiles", field: "active", operation: "EQUAL", value: .bool(true))
