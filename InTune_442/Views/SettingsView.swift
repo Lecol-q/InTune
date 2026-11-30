@@ -33,6 +33,7 @@ struct SettingsView: View {
             Form {
                 Section("Account and shared profiles") {
                     NavigationLink("InTune account") { CommunityAccountView() }
+                    NavigationLink("Date of birth") { BirthdateSettingsView() }
                 }
                 Section {
                     Picker("Appearance", selection: $appearance) {
@@ -57,5 +58,49 @@ struct SettingsView: View {
         }
         .tint(InTuneBrand.pink)
         .preferredColorScheme(selection.colorScheme)
+    }
+}
+
+private struct BirthdateSettingsView: View {
+    @Environment(\.localProfile) private var profile
+    @Environment(\.changeLocalBirthdate) private var changeBirthdate
+    @State private var selected: Date?
+    @State private var error: String?
+
+    var body: some View {
+        Form {
+            if let profile, let birthday = profile.birthday {
+                Section {
+                    if profile.remainingBirthdateChanges > 0 {
+                        DatePicker("Date of birth", selection: Binding(
+                            get: { selected ?? birthday },
+                            set: { selected = $0; error = nil }
+                        ), in: ...LocalProfile.adultCutoff, displayedComponents: .date)
+                    } else {
+                        LabeledContent("Date of birth", value: birthday.formatted(date: .long, time: .omitted))
+                    }
+                    TimelineView(.periodic(from: .now, by: 60)) { context in
+                        if let age = profile.age(at: context.date) {
+                            LabeledContent("Current age", value: String(age))
+                        }
+                    }
+                } footer: {
+                    Text("\(profile.remainingBirthdateChanges) of 3 changes remaining on this device.")
+                }
+                if let selected, !LocalProfile.calendar.isDate(selected, inSameDayAs: birthday),
+                   profile.remainingBirthdateChanges > 0 {
+                    Button("Save birthdate") {
+                        do {
+                            try changeBirthdate(selected)
+                            self.selected = nil
+                        } catch {
+                            self.error = error.localizedDescription
+                        }
+                    }
+                }
+            }
+            if let error { Text(error).foregroundStyle(.red) }
+        }
+        .navigationTitle("Date of birth")
     }
 }

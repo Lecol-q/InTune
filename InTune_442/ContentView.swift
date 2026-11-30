@@ -17,11 +17,18 @@ struct ContentView: View {
     var body: some View {
         Group {
             if community.uid == nil {
-                NavigationStack { CommunityAccountView() }
+                NavigationStack {
+                    #if DEBUG
+                    CommunityAccountView(creating: CommunityStore.resetOnboardingOnLaunch)
+                    #else
+                    CommunityAccountView()
+                    #endif
+                }
             } else if profileOwnerID == community.uid, let profile {
                 HomeView()
                     .environment(\.localProfile, profile)
                     .environment(\.saveLocalProfile, save)
+                    .environment(\.changeLocalBirthdate, changeBirthdate)
             } else {
                 NavigationStack {
                     ProfileForm(profile: nil, save: save)
@@ -48,7 +55,24 @@ struct ContentView: View {
         .preferredColorScheme((AppAppearance(rawValue: appearance) ?? .system).colorScheme)
     }
 
-    private func save(_ updated: LocalProfile) throws {
+    private func save(_ draft: LocalProfile) throws {
+        var updated = draft
+        if let profile, profileOwnerID == community.uid {
+            updated.birthDate = profile.birthDate
+            updated.birthdateChanges = profile.birthdateChanges
+        }
+        try persist(updated)
+    }
+
+    private func changeBirthdate(_ date: Date) throws {
+        guard var updated = profile, profileOwnerID == community.uid else {
+            throw CommunityError(message: "Create your profile first.")
+        }
+        try updated.changeBirthdate(to: date)
+        try persist(updated)
+    }
+
+    private func persist(_ updated: LocalProfile) throws {
         guard let uid = community.uid else { throw CommunityError(message: "Sign in to save your profile.") }
         try updated.persist(for: uid)
         profileOwnerID = uid

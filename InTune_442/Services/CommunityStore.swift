@@ -5,6 +5,9 @@ import UIKit
 @MainActor
 final class CommunityStore: ObservableObject {
     static let shared = CommunityStore()
+    #if DEBUG
+    static let resetOnboardingOnLaunch = ProcessInfo.processInfo.arguments.contains("--prepare-profile-creation")
+    #endif
     @Published private(set) var uid: String?
     @Published private(set) var profile: CommunityProfile?
     @Published private(set) var candidates: [CommunityProfile] = []
@@ -25,6 +28,16 @@ final class CommunityStore: ObservableObject {
     init(client: FirebaseCommunityClient? = nil) {
         let resolved = client ?? FirebaseCommunityClient()
         self.client = resolved
+        #if DEBUG
+        if client == nil, Self.resetOnboardingOnLaunch, let owner = resolved.uid {
+            do {
+                try LocalProfile.prepareProfileCreation(for: owner)
+                try resolved.signOut()
+            } catch {
+                self.error = "Could not reset onboarding: " + error.localizedDescription
+            }
+        }
+        #endif
         uid = resolved.uid
         if let uid {
             restoredPasses = (try? MusicVault.read("restored-passes-" + resolved.config.projectID + "-" + uid, as: [String: String].self)) ?? [:]
