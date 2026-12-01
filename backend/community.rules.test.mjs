@@ -146,7 +146,7 @@ test('passes, inactive profiles, outsiders and malformed IDs cannot create match
   await assertFails(like('alice', 'bob'));
 });
 
-test('match queries require membership and matches cannot be edited or deleted while keeping a like', async () => {
+test('match queries require membership and matches cannot be edited or deleted', async () => {
   await match();
   const path = ['matches', 'alice__bob'];
   await assertSucceeds(getDocs(query(collection(db('bob'), 'matches'), where('members', 'array-contains', 'bob'))));
@@ -157,33 +157,21 @@ test('match queries require membership and matches cannot be edited or deleted w
   await assertFails(deleteDoc(doc(db('alice'), ...path)));
 });
 
-test('unmatching atomically removes the match and own like, blocks chat and permits rediscovery', async () => {
+test('members cannot delete their swipe or use a batch to delete a match', async () => {
   await match();
   const firestore = db('alice');
-  const batch = writeBatch(firestore);
-  batch.delete(doc(firestore, 'matches', 'alice__bob'));
-  batch.delete(doc(firestore, 'swipes', 'alice', 'outgoing', 'bob'));
-  await assertSucceeds(batch.commit());
-  const reviewed = await getDocs(collection(firestore, 'swipes', 'alice', 'outgoing'));
-  if (reviewed.docs.some(d => d.id === 'bob')) throw new Error('Unmatched person remains reviewed');
-  await assertFails(getDocs(collection(db('bob'), 'matches', 'alice__bob', 'messages')));
-  await assertFails(setDoc(doc(db('bob'), 'matches', 'alice__bob', 'messages', 'after-unmatch'), {
-    senderID: 'bob', text: 'hello', sentAt: serverTimestamp()
-  }));
-  await assertFails(setDoc(doc(firestore, 'matches', 'alice__bob'), { members: ['alice', 'bob'], createdAt: serverTimestamp() }));
-  await like('alice', 'bob');
-  await assertSucceeds(setDoc(doc(firestore, 'matches', 'alice__bob'), { members: ['alice', 'bob'], createdAt: serverTimestamp() }));
-});
+  const matchRef = doc(firestore, 'matches', 'alice__bob');
+  const swipeRef = doc(firestore, 'swipes', 'alice', 'outgoing', 'bob');
 
-test('outsiders cannot unmatch a pair or delete another person’s likes', async () => {
-  await match();
-  for (const outsider of [db('eve'), env.unauthenticatedContext().firestore()]) {
-    const batch = writeBatch(outsider);
-    batch.delete(doc(outsider, 'matches', 'alice__bob'));
-    batch.delete(doc(outsider, 'swipes', 'alice', 'outgoing', 'bob'));
-    await assertFails(batch.commit());
+  await assertFails(deleteDoc(swipeRef));
+  const batch = writeBatch(firestore);
+  batch.delete(matchRef);
+  batch.delete(swipeRef);
+  await assertFails(batch.commit());
+
+  if (!(await getDoc(matchRef)).exists() || !(await getDoc(swipeRef)).exists()) {
+    throw new Error('A rejected batch must leave the match and swipe intact');
   }
-  await assertFails(deleteDoc(doc(db('bob'), 'swipes', 'alice', 'outgoing', 'bob')));
 });
 
 test('only the recipient can mark messages read without changing message contents', async () => {

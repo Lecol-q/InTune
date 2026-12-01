@@ -395,9 +395,6 @@ struct CommunityChatView: View {
     @State private var pending: PendingMessage?
     @State private var pendingMessageID: String?
     @State private var pendingText: String?
-    @State private var confirmingUnmatch = false
-    @State private var unmatching = false
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack {
@@ -429,34 +426,16 @@ struct CommunityChatView: View {
                     Task { await send() }
                 } label: { Image(systemName: "arrow.up.circle.fill").font(.title) }
                 .accessibilityLabel("Send message")
-                .disabled(sending || unmatching || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.count > 2000 || community.uid == nil)
+                .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.count > 2000 || community.uid == nil)
             }.padding(16)
         }
         .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("Unmatch", role: .destructive) { confirmingUnmatch = true }
-                } label: { Image(systemName: "ellipsis.circle") }
-                .disabled(sending || unmatching)
-            }
             if let otherID = match.otherID(than: community.uid ?? "") {
                 ToolbarItem(placement: .topBarTrailing) {
                     MatchedPhotoButton(personID: otherID, name: name, size: 38)
                 }
             }
-        }
-        .confirmationDialog("Unmatch with \(name)?", isPresented: $confirmingUnmatch, titleVisibility: .visible) {
-            Button("Unmatch", role: .destructive) {
-                Task {
-                    unmatching = true
-                    defer { unmatching = false }
-                    do { try await community.unmatch(match); dismiss() }
-                    catch { self.error = error.localizedDescription }
-                }
-            }
-        } message: {
-            Text("Your chat will close and their profile will return to Discover if it’s shared.")
         }
         .task(id: community.uid) {
             while !Task.isCancelled && community.uid != nil {
