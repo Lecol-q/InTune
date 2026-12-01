@@ -395,29 +395,34 @@ struct CommunityChatView: View {
     @State private var pending: PendingMessage?
     @State private var pendingMessageID: String?
     @State private var pendingText: String?
+    @State private var messageRevision = 0
+
+    private var displayedMessages: [CommunityMessage] {
+        guard let pending, let uid = community.uid,
+              !messages.contains(where: { $0.id == pending.id }) else { return messages }
+        return messages + [CommunityMessage(id: pending.id, senderID: uid, text: pending.text,
+                                            sentAt: pending.date, readAt: nil)]
+    }
 
     var body: some View {
         VStack {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 12) {
-                        ForEach(messages) { message in
+                        ForEach(displayedMessages) { message in
                             let mine = message.senderID == community.uid
+                            let pendingState = pending.flatMap { $0.id == message.id ? $0 : nil }
                             bubble(text: message.text, mine: mine, time: message.sentAt,
-                                   receipt: mine ? receiptText(for: message) : nil,
-                                   receiptColor: message.readAt == nil ? .secondary : InTuneBrand.pink)
+                                   receipt: mine ? receiptText(for: message, pending: pendingState) : nil,
+                                   receiptColor: pendingState?.failed == true ? .red :
+                                       (message.readAt == nil ? .secondary : InTuneBrand.pink))
                                 .id(message.id)
-                        }
-                        if let pending, !messages.contains(where: { $0.id == pending.id }) {
-                            bubble(text: pending.text, mine: true, time: pending.date,
-                                   receipt: pending.failed ? "Not delivered. Tap send to retry" : "Sending…",
-                                   receiptColor: pending.failed ? .red : .secondary)
-                                .id(pending.id)
                         }
                     }.padding(16)
                 }
-                .onChange(of: messages.count) { _, _ in scrollToEnd(proxy) }
-                .onChange(of: pending?.id) { _, _ in scrollToEnd(proxy) }
+                .onChange(of: displayedMessages.last?.id) { _, id in
+                    if let id { proxy.scrollTo(id, anchor: .bottom) }
+                }
             }
             if let error { Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal) }
             HStack {
@@ -443,7 +448,9 @@ struct CommunityChatView: View {
                 do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { break }
             }
         }
-        .onChange(of: community.uid) { _, _ in messages = []; draft = ""; pending = nil }
+        .onChange(of: community.uid) { _, _ in
+            messages = []; draft = ""; pending = nil; pendingText = nil; pendingMessageID = nil
+        }
     }
 
     // MARK: - Bubble + receipts
@@ -467,7 +474,8 @@ struct CommunityChatView: View {
         }
     }
 
-    private func receiptText(for message: CommunityMessage) -> String {
+    private func receiptText(for message: CommunityMessage, pending: PendingMessage?) -> String {
+        if let pending { return pending.failed ? "Not delivered. Tap send to retry" : "Sending…" }
         if let readAt = message.readAt { return "Read " + stamp(readAt) }
         return "Delivered"
     }
@@ -478,20 +486,18 @@ struct CommunityChatView: View {
             : date.formatted(date: .abbreviated, time: .shortened)
     }
 
-    private func scrollToEnd(_ proxy: ScrollViewProxy) {
-        if let id = pending?.id ?? messages.last?.id { proxy.scrollTo(id, anchor: .bottom) }
-    }
-
     // MARK: - Loading / sending
 
     private func loadMessages() async {
         guard let expectedUID = community.uid else { messages = []; return }
+        let revision = messageRevision
         do {
             if let otherID = match.otherID(than: expectedUID) {
                 await community.loadMatchedPhoto(for: otherID)
             }
             let loaded = try await community.messages(in: match)
-            guard community.uid == expectedUID, !Task.isCancelled else { return }
+            // A poll started before a send completed may not include that message.
+            guard community.uid == expectedUID, revision == messageRevision, !Task.isCancelled else { return }
             messages = loaded; error = nil
             if let pending, loaded.contains(where: { $0.id == pending.id }) { self.pending = nil }
             for message in loaded where message.senderID != expectedUID && message.readAt == nil {
@@ -500,31 +506,35 @@ struct CommunityChatView: View {
                 try? await community.markRead(message, in: match)
             }
         } catch {
-            guard community.uid == expectedUID, !Task.isCancelled else { return }
+            guard community.uid == expectedUID, revision == messageRevision, !Task.isCancelled else { return }
             self.error = error.localizedDescription
         }
     }
 
     private func send() async {
+        guard !sending, let uid = community.uid else { return }
         sending = true
         defer { sending = false }
         // Reuse the ID on a retry if a response was lost, preventing duplicate deliveries.
         if pendingText != draft { pendingText = draft; pendingMessageID = UUID().uuidString }
         guard let id = pendingMessageID else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        pending = PendingMessage(id: id, text: text, date: pending?.date ?? Date())
+        let date = pending?.id == id ? pending?.date ?? Date() : Date()
+        pending = PendingMessage(id: id, text: text, date: date)
         do {
             try await community.send(draft, in: match, messageID: id)
-            if !messages.contains(where: { $0.id == id }), let uid = community.uid {
-                messages.append(CommunityMessage(id: id, senderID: uid, text: text,
-                                                 sentAt: pending?.date ?? Date(), readAt: nil))
+            guard community.uid == uid else { return }
+            messageRevision += 1
+            if !messages.contains(where: { $0.id == id }) {
+                messages.append(CommunityMessage(id: id, senderID: uid, text: text, sentAt: date, readAt: nil))
             }
             pending = nil
             draft = ""; pendingText = nil; pendingMessageID = nil
-            await loadMessages()
-            pending = nil
+            error = nil
         } catch {
+            guard community.uid == uid else { return }
             await loadMessages()
+            guard community.uid == uid else { return }
             if messages.contains(where: { $0.id == id }) {
                 draft = ""; pendingText = nil; pendingMessageID = nil; pending = nil; self.error = nil
             } else {
